@@ -36,6 +36,9 @@ class Voice:
 func _ready() -> void:
 	_player = AudioStreamPlayer.new()
 	_player.volume_db = -2.0
+	# A generator has no fixed recording. The web export plays sounds as
+	# samples by default, which leaves this silent.
+	_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	add_child(_player)
 	var stream := AudioStreamGenerator.new()
 	stream.mix_rate = _mix_rate

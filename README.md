@@ -16,6 +16,20 @@ Or open the project in the Godot editor and press F5.
 
 The window is portrait. Resize it if you want a larger view; the game fills the window.
 
+## Play in a browser
+
+A browser build is already in `web/`. It needs a local server. Opening `index.html` directly will not run.
+
+From the `web` folder:
+
+```
+python3 -m http.server 8741
+```
+
+Then open http://127.0.0.1:8741
+
+Tap, click, or Space works the same as in the desktop build. The first tap also starts the sound. To rebuild it, install the Godot 4.7.2 web export templates and use Project, Export, Web.
+
 ## Controls
 
 | Input | Action |

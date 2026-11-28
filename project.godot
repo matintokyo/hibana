@@ -25,6 +25,11 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=1
 
+[audio]
+
+general/default_playback_type=0
+general/default_playback_type.web=1
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
