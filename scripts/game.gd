@@ -231,7 +231,7 @@ func _process(dt: float) -> void:
 	_apply_act()
 	_update_backdrop()
 	_update_tiles()
-	_update_ribbons()
+	_update_hold_marks()
 	_update_arches()
 	_update_spark(dt)
 	_update_trail()
@@ -657,15 +657,8 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	root.visible = true
 	root.position = _project(p.x, p.z)
 	var ahead := p.z - model.pz
-	var fade := 1.0
-	if ahead > 7.2:
-		fade = clampf(1.0 - (ahead - 7.2) / 3.4, 0.0, 1.0)
-	elif ahead < -1.5:
-		fade = clampf((ahead + 3.1) / 1.6, 0.0, 1.0)
 	var screen_y := root.position.y
-	var limit := get_viewport_rect().size.y * _sky_cutoff()
-	if screen_y < limit + 54.0:
-		fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+	var fade := _distance_fade(ahead) * _sky_band(screen_y)
 	if p.gate_to > 0 and ahead > -0.4:
 		fade = maxf(fade, 0.92)
 	var pop := 1.0 + 0.075 * float(ignite.get(p.i, 0.0))
@@ -703,10 +696,7 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	var hot := float(ignite.get(p.i, 0.0))
 	var glow_a := clampf(telegraph + hot * 0.85, 0.0, 1.0) * fade
 	if bomb_live and ahead > 0.0:
-		var lift := 1.0
-		if screen_y < limit + 54.0:
-			lift = clampf((screen_y - limit) / 54.0, 0.0, 1.0)
-		glow_a = maxf(glow_a, telegraph * lift)
+		glow_a = maxf(glow_a, telegraph * _sky_band(screen_y))
 	glow.visible = glow_a > 0.04
 	var edge: Color = act["edge"]
 	if p.lantern:
@@ -740,11 +730,7 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		gem.position = gem_at
 		gem.rotation = sin(time * 0.7 + float(p.i)) * 0.12
 		# Ahead of the spark, the gem stays solid so the arm can be read.
-		var gem_fade := fade
-		if ahead > 0.0:
-			gem_fade = 1.0
-			if screen_y < limit + 54.0:
-				gem_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+		var gem_fade := _sky_band(screen_y) if ahead > 0.0 else fade
 		gem.modulate = Color(tint.r, tint.g, tint.b, gem_fade)
 		gem_glow.position = gem_at
 		gem_glow.scale = Vector2.ONE * 0.72 * cam_zoom
@@ -760,11 +746,7 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		bomb.scale = Vector2.ONE * 0.52 * cam_zoom
 		bomb_glow.position = Vector2(0, -2.0)
 		bomb_glow.scale = Vector2(1.55, 1.15) * cam_zoom * pulse
-		var bomb_fade := fade
-		if ahead > 0.0:
-			bomb_fade = 1.0
-			if screen_y < limit + 54.0:
-				bomb_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+		var bomb_fade := _sky_band(screen_y) if ahead > 0.0 else fade
 		var seal := bomb_clear_tex if bomb_done else bomb_tex
 		if bomb.texture != seal:
 			bomb.texture = seal
@@ -921,7 +903,7 @@ func _update_coach() -> void:
 	coach_label.modulate.a = 0.45 + pulse * 0.55
 
 
-func _update_ribbons() -> void:
+func _update_hold_marks() -> void:
 	var groups := {}
 	var first := maxi(0, model.next_index - 8)
 	var last := mini(model.platforms.size() - 1, model.next_index + 20)
@@ -949,170 +931,31 @@ func _update_ribbons() -> void:
 		var held := model.line_hold == int(id)
 		var end_stone: RunModel.Platform = slots[2]
 		var cleared := end_stone.i < model.next_index
-		_lay_engrave(engrave_grooves[used], engrave_inlays[used], slots, fade, held, cleared)
+		HoldMark.paint(engrave_grooves[used], engrave_inlays[used], slots, fade, held, cleared, _project, engrave_mul)
 		used += 1
 	for j in range(used, engrave_grooves.size()):
 		engrave_grooves[j].visible = false
 		engrave_inlays[j].visible = false
 
 
-## A continuous >-o cut into the stone plane: chevron, shaft, ring.
-func _lay_engrave(groove: EngravePlate, inlay: EngravePlate, slots: Array, fade: float, held: bool, cleared: bool) -> void:
-	var s0: RunModel.Platform = slots[0]
-	var s1: RunModel.Platform = slots[1]
-	var s2: RunModel.Platform = slots[2]
-	var p0 := Vector2(s0.x, s0.z)
-	var p2 := Vector2(s2.x, s2.z)
-	var span := p2 - p0
-	if span.length_squared() < 0.01:
-		return
-	var d := span.normalized()
-	var n := Vector2(-d.y, d.x)
-	var rad := minf(s0.r, minf(s1.r, s2.r))
-	var scale := rad / 1.10
-	var half_g := 0.18 * scale
-	var half_i := 0.10 * scale
-	var fringe := 0.03 * scale
-	var ring_r := 0.44 * scale
-	var back := 0.36 * scale
-	var spread := 0.26 * scale
-	var point := 0.32 * scale
-	var gcol := Color(0.20, 0.48, 0.28, 0.94 * fade) if cleared else Color(0.58, 0.30, 0.24, fade)
-	var icol := Color(0.50, 0.96, 0.64, fade) if cleared else (Color(1.0, 0.34, 0.12, fade) if held else Color(0.84, 0.16, 0.07, fade))
-	var origin := p0 + d * point
-	var tip_l := p0 - d * back + n * spread
-	var tip_r := p0 - d * back - n * spread
-	var shaft_end := p2 - d * (ring_r - half_i * 0.45)
-	var stones: Array[RunModel.Platform] = [s0, s1, s2]
-	groove.fringes = []
-	groove.cores = []
-	inlay.fringes = []
-	inlay.cores = []
-	_lay_stroke(groove, inlay, tip_l, _past(tip_l, origin, half_g), half_g, half_i, fringe, gcol, icol, stones)
-	_lay_stroke(groove, inlay, tip_r, _past(tip_r, origin, half_g), half_g, half_i, fringe, gcol, icol, stones)
-	_lay_stroke(groove, inlay, origin - d * half_g, shaft_end, half_g, half_i, fringe, gcol, icol, stones)
-	var ring_g: Array = _engrave_ring(p2, ring_r, half_g, fringe, gcol)
-	var ring_i: Array = _engrave_ring(p2, ring_r, half_i, fringe, icol)
-	groove.fringes.append(ring_g[0])
-	groove.cores.append(ring_g[1])
-	inlay.fringes.append(ring_i[0])
-	inlay.cores.append(ring_i[1])
-	groove.material = null if cleared else engrave_mul
-	groove.visible = true
-	inlay.visible = true
-	groove.queue_redraw()
-	inlay.queue_redraw()
 
-
-func _past(a: Vector2, b: Vector2, extra: float) -> Vector2:
-	return b + (b - a).normalized() * extra
-
-
-func _lay_stroke(groove: EngravePlate, inlay: EngravePlate, a: Vector2, b: Vector2, half_g: float, half_i: float, fringe: float, gcol: Color, icol: Color, stones: Array[RunModel.Platform]) -> void:
-	for stone in stones:
-		var clipped := _clip_seg(a, b, Vector2(stone.x, stone.z), stone.r * 0.98)
-		if clipped.size() < 2:
-			continue
-		var g: Array = _engrave_strip(clipped[0], clipped[1], half_g, fringe, gcol)
-		var i: Array = _engrave_strip(clipped[0], clipped[1], half_i, fringe, icol)
-		if g.is_empty():
-			continue
-		groove.fringes.append(g[0])
-		groove.cores.append(g[1])
-		inlay.fringes.append(i[0])
-		inlay.cores.append(i[1])
-
-
-func _clip_seg(a: Vector2, b: Vector2, c: Vector2, rad: float) -> PackedVector2Array:
-	var pts := PackedVector2Array([a, b])
-	var planes: Array = [
-		[1.0, 1.0, rad + c.x + c.y],
-		[-1.0, 1.0, rad - c.x + c.y],
-		[1.0, -1.0, rad + c.x - c.y],
-		[-1.0, -1.0, rad - c.x - c.y],
-	]
-	for plane in planes:
-		if pts.size() < 2:
-			return PackedVector2Array()
-		pts = _clip_seg_half(pts[0], pts[1], plane[0], plane[1], plane[2])
-	return pts
-
-
-func _clip_seg_half(a: Vector2, b: Vector2, nx: float, nz: float, limit: float) -> PackedVector2Array:
-	var da := nx * a.x + nz * a.y - limit
-	var db := nx * b.x + nz * b.y - limit
-	var ain := da <= 0.0001
-	var bin := db <= 0.0001
-	if ain and bin:
-		return PackedVector2Array([a, b])
-	if not ain and not bin:
-		return PackedVector2Array()
-	var hit := a.lerp(b, clampf(da / (da - db), 0.0, 1.0))
-	if ain:
-		return PackedVector2Array([a, hit])
-	return PackedVector2Array([hit, b])
-
-
-## World-space stroke, projected. Width is measured on the stone plane, so it foreshortens.
-func _engrave_strip(a: Vector2, b: Vector2, half_w: float, fringe: float, col: Color) -> Array:
-	var dir := b - a
-	var length := dir.length()
-	if length < 0.02:
-		return []
-	dir /= length
-	var nrm := Vector2(-dir.y, dir.x)
-	var pts := PackedVector2Array()
-	var cols := PackedColorArray()
-	var clear := Color(col.r, col.g, col.b, 0.0)
-	for p in [a, b]:
-		pts.append(_project(p.x + nrm.x * (half_w + fringe), p.y + nrm.y * (half_w + fringe)))
-		pts.append(_project(p.x + nrm.x * half_w, p.y + nrm.y * half_w))
-		pts.append(_project(p.x - nrm.x * half_w, p.y - nrm.y * half_w))
-		pts.append(_project(p.x - nrm.x * (half_w + fringe), p.y - nrm.y * (half_w + fringe)))
-		cols.append(clear)
-		cols.append(col)
-		cols.append(col)
-		cols.append(clear)
-	var fringe_idx := PackedInt32Array([0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7])
-	var core_idx := PackedInt32Array([1, 5, 6, 1, 6, 2])
-	return [[fringe_idx, pts, cols], [core_idx, pts, cols]]
-
-
-func _engrave_ring(c: Vector2, radius: float, half_w: float, fringe: float, col: Color) -> Array:
-	var steps := 40
-	var pts := PackedVector2Array()
-	var cols := PackedColorArray()
-	var clear := Color(col.r, col.g, col.b, 0.0)
-	var inner_fringe := maxf(radius - half_w - fringe, 0.02)
-	for i in steps:
-		var ang := TAU * float(i) / float(steps)
-		var dir := Vector2(cos(ang), sin(ang))
-		pts.append(_project(c.x + dir.x * (radius + half_w + fringe), c.y + dir.y * (radius + half_w + fringe)))
-		pts.append(_project(c.x + dir.x * (radius + half_w), c.y + dir.y * (radius + half_w)))
-		pts.append(_project(c.x + dir.x * (radius - half_w), c.y + dir.y * (radius - half_w)))
-		pts.append(_project(c.x + dir.x * inner_fringe, c.y + dir.y * inner_fringe))
-		cols.append(clear)
-		cols.append(col)
-		cols.append(col)
-		cols.append(clear)
-	var fringe_idx := PackedInt32Array()
-	var core_idx := PackedInt32Array()
-	for i in steps:
-		var a := i * 4
-		var b := ((i + 1) % steps) * 4
-		fringe_idx.append_array([a, b, b + 1, a, b + 1, a + 1])
-		fringe_idx.append_array([a + 3, a + 2, b + 2, a + 3, b + 2, b + 3])
-		core_idx.append_array([a + 1, b + 1, b + 2, a + 1, b + 2, a + 2])
-	return [[fringe_idx, pts, cols], [core_idx, pts, cols]]
-
-
-func _stone_fade(z: float) -> float:
-	var ahead := z - model.pz
+func _distance_fade(ahead: float) -> float:
 	if ahead > 7.2:
 		return clampf(1.0 - (ahead - 7.2) / 3.4, 0.0, 1.0)
 	if ahead < -1.5:
 		return clampf((ahead + 3.1) / 1.6, 0.0, 1.0)
 	return 1.0
+
+
+func _sky_band(screen_y: float) -> float:
+	var limit := get_viewport_rect().size.y * _sky_cutoff()
+	if screen_y >= limit + 54.0:
+		return 1.0
+	return clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+
+
+func _stone_fade(z: float) -> float:
+	return _distance_fade(z - model.pz)
 
 
 func _trace(dt: float) -> void:
@@ -1840,16 +1683,3 @@ func _label(text: String, font: Font, size: int, color: Color, outline: int) -> 
 	hud.add_child(label)
 	return label
 
-
-## One hold-line plate. Fringe draws under the solid core so the joints stay clean.
-class EngravePlate:
-	extends Node2D
-	var fringes: Array = []
-	var cores: Array = []
-
-	func _draw() -> void:
-		var ci := get_canvas_item()
-		for batch in fringes:
-			RenderingServer.canvas_item_add_triangle_array(ci, batch[0], batch[1], batch[2])
-		for batch in cores:
-			RenderingServer.canvas_item_add_triangle_array(ci, batch[0], batch[1], batch[2])
