@@ -19,6 +19,8 @@ func _initialize() -> void:
 	_expect(clean.max_combo >= 5, "combo builds (%d)" % clean.max_combo)
 	_expect(clean.perfects > 20, "perfects counted (%d)" % clean.perfects)
 	_expect(clean.score > clean.cleared, "style scores above distance (%d > %d)" % [clean.score, clean.cleared])
+	_expect(clean.multiplier() == clean.combo + 1, "perfects raise the multiplier (×%d)" % clean.multiplier())
+	_multiplier_resets()
 	_expect(clean.gems > 0, "gems collected (%d)" % clean.gems)
 	_expect(clean.lanterns > 0, "lanterns appear (%d)" % clean.lanterns)
 	_expect(clean.gate >= 3, "gates are passed on the path (%d)" % clean.gate)
@@ -88,6 +90,36 @@ func _instant_flip_is_early() -> void:
 		m.step(0.004)
 	_expect(not m.alive and m.cleared < 4, "opening flip falls (cleared=%d)" % m.cleared)
 	_expect(m.death_reason == "early", "opening flip reads as too soon (%s)" % m.death_reason)
+
+
+func _multiplier_resets() -> void:
+	var m = Model.new()
+	m.setup(3)
+	var aim = null
+	var guard := 0
+	while m.alive and m.combo < 3 and guard < 80000:
+		guard += 1
+		if aim == null or m.lat * aim.exit > 0.0:
+			aim = m.next_corner(m.pz - 0.2)
+		if aim != null and m.lat * aim.exit < 0.0:
+			var target: float = aim.z
+			if m.pz < target and m.pz + m.speed * 0.004 >= target:
+				m.flip()
+		m.step(0.004)
+	_expect(m.alive and m.multiplier() >= 4, "three perfects reach ×4 (×%d)" % m.multiplier())
+	aim = null
+	var streak: int = m.combo
+	guard = 0
+	while m.alive and m.combo == streak and guard < 80000:
+		guard += 1
+		if aim == null or m.lat * aim.exit > 0.0:
+			aim = m.next_corner(m.pz - 0.2)
+		if aim != null and m.lat * aim.exit < 0.0:
+			var late: float = aim.z + 0.55
+			if m.pz < late and m.pz + m.speed * 0.004 >= late:
+				m.flip()
+		m.step(0.004)
+	_expect(m.alive and m.multiplier() == 1, "a missed perfect resets to ×1 (alive=%s ×%d)" % [m.alive, m.multiplier()])
 
 
 func _bot(seed: int, n: int, bias: float, do_flip: bool):

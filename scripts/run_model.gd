@@ -197,8 +197,12 @@ func _integrate(h: float, events: Array) -> void:
 		cleared = next_index - 1
 
 
+## One at the start. Each perfect in a row adds one. A miss returns to one.
+func multiplier() -> int:
+	return combo + 1
+
+
 func _award(p: Platform, events: Array) -> void:
-	score += 1
 	events.append({
 		"type": "land",
 		"index": p.i,
@@ -207,18 +211,20 @@ func _award(p: Platform, events: Array) -> void:
 		"corner": p.corner,
 		"lantern": p.lantern,
 	})
+	var gained := 1
 	if p.lantern:
-		score += 2
+		gained += 2
 		lanterns += 1
 		events.append({"type": "lantern", "x": p.x, "z": p.z})
 	if p.gem:
 		var dist := Vector2(px - p.x, pz - p.z).length()
 		if dist <= GEM_DIST:
 			gems += 1
-			score += 1
+			gained += 1
 			events.append({"type": "gem", "x": p.x, "z": p.z})
 	if p.corner:
 		_score_corner(p, events)
+	score += gained * multiplier()
 	if p.gate_to > gate:
 		gate = p.gate_to
 		speed = _speed_for(gate)
@@ -239,10 +245,8 @@ func _score_corner(p: Platform, events: Array) -> void:
 		if combo > max_combo:
 			max_combo = combo
 		perfects += 1
-		score += 1
 		events.append({"type": "perfect", "combo": combo, "x": p.x, "z": p.z})
 		if combo % 5 == 0:
-			score += 5
 			events.append({"type": "blaze", "combo": combo, "x": p.x, "z": p.z})
 	else:
 		if dist >= NEAR_DIST:

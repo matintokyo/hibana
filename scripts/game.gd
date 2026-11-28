@@ -889,7 +889,7 @@ func _update_hud(dt: float) -> void:
 	hud_score.visible = playing
 	hud_gate.visible = playing
 	hud_best.visible = playing and best > 0
-	hud_combo.visible = playing and model.combo >= 2
+	hud_combo.visible = playing and model.multiplier() > 1
 	var over := state == Phase.OVER
 	over_reason.visible = over
 	over_new.visible = over and showed_new
@@ -940,7 +940,7 @@ func _update_hud(dt: float) -> void:
 	if hud_best.text != best_text:
 		hud_best.text = best_text
 	_place(hud_best, 0.0, top + 122.0, vp.x, 28.0)
-	var combo_text := "×%d" % model.combo
+	var combo_text := "×%d" % model.multiplier()
 	if hud_combo.text != combo_text:
 		hud_combo.text = combo_text
 	_place(hud_combo, 0.0, top + (150.0 if best > 0 else 122.0), vp.x, 30.0)
