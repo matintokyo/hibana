@@ -12,8 +12,8 @@ const MAX_SPEED := 5.15
 const BASE_SPEED := 2.22
 ## Flat speed for each gate. The last entry is the cap.
 const GATE_SPEEDS: Array[float] = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15]
-## How long each gate lasts, in seconds. Early gates are short. Later ones stretch.
-const GATE_HOLDS: Array[float] = [10.0, 14.0, 18.0, 24.0, 32.0, 42.0]
+## Whole bars of 16 stones. Each gate ends on a downbeat. Later gates stay at 16 bars.
+const GATE_BARS: Array[int] = [1, 2, 4, 6, 8, 12, 16]
 const PERFECT_DIST := 0.34
 const NEAR_DIST := 0.52
 const GEM_DIST := 0.40
@@ -145,11 +145,22 @@ func speed_at(t: float) -> float:
 	return _speed_for(gate_at(t))
 
 
+func bars_for(i: int) -> int:
+	if i < GATE_BARS.size():
+		return GATE_BARS[i]
+	return 16
+
+
 func _hold(i: int) -> float:
-	if i < GATE_HOLDS.size():
-		return GATE_HOLDS[i]
-	var extra := i - GATE_HOLDS.size() + 1
-	return 52.0 + float(extra) * 10.0
+	return float(bars_for(i) * 16) / _speed_for(i)
+
+
+## Stone index where gate g begins. Gate 1 is the start, so gate_stone(1) is its end.
+func gate_stone(g: int) -> int:
+	var idx := 0
+	for i in range(maxi(g, 0)):
+		idx += bars_for(i) * 16
+	return idx
 
 
 func _speed_for(i: int) -> float:
@@ -160,12 +171,9 @@ func _speed_for(i: int) -> float:
 
 func _mark_gates() -> void:
 	_gate_at_stone.clear()
-	var z := 0.0
+	var idx := 0
 	for g in range(1, 65):
-		z += _speed_for(g - 1) * _hold(g - 1)
-		var idx := maxi(1, int(round(z)))
-		while _gate_at_stone.has(idx):
-			idx += 1
+		idx += bars_for(g - 1) * 16
 		_gate_at_stone[idx] = g
 
 

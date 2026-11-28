@@ -281,10 +281,8 @@ func _start_run() -> void:
 	state = Phase.PLAY
 	runs += 1
 	flash_a = maxf(flash_a, 0.12)
-	audio.mood = "play"
-	audio.tap()
-	# The stone you start on is the downbeat. Later stones follow from land events.
-	audio.on_stone(0, 0)
+	# Cut the menu phrase. The stone you are standing on is the downbeat.
+	audio.begin_run()
 	_write_save()
 
 
