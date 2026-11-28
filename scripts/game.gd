@@ -281,7 +281,10 @@ func _start_run() -> void:
 	state = Phase.PLAY
 	runs += 1
 	flash_a = maxf(flash_a, 0.12)
+	audio.mood = "play"
 	audio.tap()
+	# The stone you start on is the downbeat. Later stones follow from land events.
+	audio.on_stone(0, 0)
 	_write_save()
 
 
@@ -299,7 +302,7 @@ func _consume(events: Array) -> void:
 		var kind: String = event["type"]
 		match kind:
 			"land":
-				audio.land(model.combo)
+				audio.on_stone(int(event["index"]), model.gate)
 				ignite[event["index"]] = 1.0
 				spark_stretch = maxf(spark_stretch, 0.12)
 				score_punch = maxf(score_punch, 1.06)

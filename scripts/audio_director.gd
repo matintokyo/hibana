@@ -1,8 +1,38 @@
 class_name AudioDirector
 extends Node
 
-## Small procedural score. A drone follows the run, and every stone is a tick
-## so the tempo climbs with the spark.
+## Electro score. Each stone is one step of a bar. The spark's speed is the tempo.
+## Drum grids are the techno and electro bars from plastic.audio/midi-drum-patterns,
+## quantized to 16 steps. The bass is written on those kicks.
+
+const KICK := 1
+const HAT := 2
+const OPEN := 4
+const CLAP := 8
+const RIM := 16
+const CRASH := 32
+
+## One bar per speed. Order: minimal, basic, clap, electro, rolling, hard, peak.
+const BARS: Array = [
+	[1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 18, 0, 1, 0, 2, 0],
+	[3, 0, 6, 0, 3, 0, 6, 0, 3, 0, 6, 0, 3, 0, 6, 0],
+	[1, 16, 4, 0, 9, 0, 4, 16, 1, 16, 4, 0, 9, 0, 4, 16],
+	[3, 0, 18, 0, 26, 0, 3, 0, 18, 0, 19, 0, 10, 0, 18, 0],
+	[3, 2, 6, 2, 3, 2, 2, 2, 3, 2, 2, 2, 11, 2, 6, 2],
+	[1, 0, 4, 0, 9, 0, 4, 0, 1, 0, 4, 0, 9, 0, 4, 0],
+	[35, 2, 6, 2, 11, 2, 6, 2, 3, 2, 6, 2, 11, 2, 6, 2],
+]
+
+## Hz. A note on each kick, a fifth above it on the offbeats. 0 is a rest.
+const BASS: Array = [
+	[110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0],
+	[110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 110.0, 0.0, 165.0, 0.0],
+	[110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 110.0, 0.0, 165.0, 0.0, 196.0, 0.0, 294.0, 0.0],
+	[110.0, 0.0, 165.0, 0.0, 0.0, 0.0, 110.0, 0.0, 0.0, 0.0, 130.81, 0.0, 0.0, 0.0, 196.22, 0.0],
+	[110.0, 0.0, 165.0, 0.0, 146.83, 0.0, 220.25, 0.0, 110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0],
+	[110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 164.81, 0.0, 247.22, 0.0, 110.0, 0.0, 165.0, 0.0],
+	[110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 146.83, 0.0, 220.25, 0.0, 164.81, 0.0, 247.22, 0.0],
+]
 
 var enabled: bool = true
 var intensity: float = 0.0
@@ -12,14 +42,14 @@ var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
 var _mix_rate := 11025.0
 var _voices: Array = []
-var _drone := 0.0
-var _drone_target := 0.35
-var _p1 := 0.0
-var _p2 := 0.0
-var _p3 := 0.0
-var _trem := 0.0
 var _noise_state := 123456789
 var _pending: Array = []
+var _bass_hz := 110.0
+var _bass_amp := 0.0
+var _bass_phase := 0.0
+var _title_clock := 0.0
+var _title_step := 0
+var _title_live := false
 
 
 class Voice:
@@ -31,6 +61,40 @@ class Voice:
 	var t: float = 0.0
 	var slide: float = 0.0
 	var curve: float = 2.0
+
+
+func bar_count() -> int:
+	return BARS.size()
+
+
+func bar_length() -> int:
+	return 16
+
+
+func tier_for(gate: int) -> int:
+	return mini(maxi(gate, 0), BARS.size() - 1)
+
+
+## 0 none, 1 bass up an octave, 2 an extra clap, 3 a stab. Only after the last speed.
+func variation_for(gate: int) -> int:
+	if gate < BARS.size():
+		return 0
+	return (gate - (BARS.size() - 1)) % 3 + 1
+
+
+func drums_at(step: int, gate: int) -> int:
+	var tier := tier_for(gate)
+	var bits: int = int(BARS[tier][step % 16])
+	if variation_for(gate) == 2 and step % 8 == 2:
+		bits |= CLAP
+	return bits
+
+
+func bass_at(step: int, gate: int) -> float:
+	var hz: float = float(BASS[tier_for(gate)][step % 16])
+	if hz > 0.0 and variation_for(gate) == 1:
+		hz *= 2.0
+	return hz
 
 
 func _ready() -> void:
@@ -49,15 +113,13 @@ func _ready() -> void:
 
 
 func _process(dt: float) -> void:
-	match mood:
-		"play":
-			_drone_target = 0.85
-		"die":
-			_drone_target = 0.12
-		"pause":
-			_drone_target = 0.28
-		_:
-			_drone_target = 0.42
+	if mood == "die" or mood == "pause":
+		_bass_amp = 0.0
+		_title_live = false
+	elif mood == "title":
+		_run_title(dt)
+	else:
+		_title_live = false
 	var i := 0
 	while i < _pending.size():
 		_pending[i].wait -= dt
@@ -71,16 +133,61 @@ func _process(dt: float) -> void:
 	if _player.stream_paused != mute:
 		_player.stream_paused = mute
 	if not mute:
-		_fill()
+		_fill(dt)
+
+
+func _run_title(dt: float) -> void:
+	# Gate 1 moves at 2.22 stones a second. The title loops that bar.
+	if not _title_live:
+		_title_live = true
+		_title_clock = 0.0
+		_title_step = 0
+		on_stone(0, 0)
+		_title_step = 1
+	if not enabled:
+		return
+	_title_clock += dt
+	var hop := 1.0 / 2.22
+	var guard := 0
+	while _title_clock >= hop and guard < 3:
+		_title_clock -= hop
+		on_stone(_title_step, 0)
+		_title_step = (_title_step + 1) % 16
+		guard += 1
+
+
+func on_stone(index: int, gate: int) -> void:
+	if not enabled or mood == "die" or mood == "pause":
+		return
+	var step := index % 16
+	var bits := drums_at(step, gate)
+	if bits & OPEN:
+		_noise(0.07, 0.075)
+	elif bits & HAT:
+		_noise(0.03, 0.055)
+	else:
+		_noise(0.025, 0.038)
+	if bits & KICK:
+		_tone(156.0, 0.10, 0.20, -1200.0)
+		_noise(0.016, 0.055)
+	if bits & CLAP:
+		_noise(0.09, 0.085)
+	if bits & RIM:
+		_tone(880.0, 0.035, 0.045, -400.0)
+	if bits & CRASH:
+		_noise(0.18, 0.05)
+	var hz := bass_at(step, gate)
+	if hz > 0.0:
+		_bass_hz = hz
+		_bass_amp = 0.10
+		_bass_phase = 0.0
+	if variation_for(gate) == 3 and step == 0:
+		_tone(523.0, 0.09, 0.07, -60.0)
 
 
 func tap() -> void:
 	_tone(720.0, 0.045, 0.16, -1400.0)
 	_noise(0.03, 0.05)
-
-
-func land(combo: int) -> void:
-	_tone(210.0 + float(mini(combo, 8)) * 14.0, 0.055, 0.045, -200.0)
 
 
 func perfect(combo: int) -> void:
@@ -110,6 +217,7 @@ func lantern() -> void:
 
 
 func die() -> void:
+	_bass_amp = 0.0
 	_tone(360.0, 0.42, 0.18, -700.0)
 	_noise(0.38, 0.16)
 
@@ -149,6 +257,8 @@ func _tone(freq: float, dur: float, gain: float, slide: float) -> void:
 func _noise(dur: float, gain: float) -> void:
 	if not enabled:
 		return
+	if _voices.size() > 16:
+		return
 	var v := Voice.new()
 	v.kind = "noise"
 	v.dur = dur
@@ -157,34 +267,23 @@ func _noise(dur: float, gain: float) -> void:
 	_voices.append(v)
 
 
-func _fill() -> void:
+func _fill(dt: float) -> void:
 	if _playback == null:
 		return
-	# A stalled frame must not turn into thousands of scripted samples.
 	var frames := mini(_playback.get_frames_available(), 420)
 	if frames <= 0:
 		return
 	var step := 1.0 / _mix_rate
-	_drone = lerpf(_drone, _drone_target, 1.0 - exp(-3.0 * step * float(frames)))
-	var f1 := 108.0 + intensity * 22.0
-	var w1 := TAU * f1 * step
-	var w2 := w1 * 1.5
-	var w3 := w1 * 2.003
-	var wt := TAU * 0.09 * step
-	var a1 := 0.028 * _drone
-	var a2 := 0.016 * _drone
-	var a3 := 0.010 * _drone * (0.25 + intensity)
+	_bass_amp *= exp(-12.0 * dt)
+	var w := TAU * _bass_hz * step
+	var amp := _bass_amp
 	var voiced := not _voices.is_empty()
 	for _i in frames:
-		_p1 += w1
-		_p2 += w2
-		_p3 += w3
-		_trem += wt
-		var s := sin(_p1) * a1 + sin(_p2) * a2 + sin(_p3) * a3
-		s *= 0.88 + 0.12 * sin(_trem)
+		_bass_phase += w
+		var s := sin(_bass_phase) * amp + sin(_bass_phase * 2.0) * amp * 0.32
 		if voiced:
 			s += _voice_sample(step)
-		s = tanh(s * 1.4)
+		s = tanh(s * 1.35)
 		_playback.push_frame(Vector2(s, s))
 	_cull_voices()
 

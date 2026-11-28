@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Model = preload("res://scripts/run_model.gd")
+const Audio = preload("res://scripts/audio_director.gd")
 
 var _ok := true
 
@@ -34,6 +35,7 @@ func _initialize() -> void:
 	_expect(pace.speed_at(10.2) > pace.speed_at(9.5) + 0.2, "speed steps up at a gate")
 	_expect(pace.gate_at(9.5) == 0 and pace.gate_at(10.2) == 1, "gates advance on a clock")
 	_expect(pace.gate_at(10.0 + 14.0 + 1.0) == 2, "second gate lasts longer")
+	_music()
 	print("SMOKE OK" if _ok else "SMOKE FAILED")
 	quit(0 if _ok else 1)
 
@@ -100,6 +102,18 @@ func _bot(seed: int, n: int, bias: float, do_flip: bool):
 					m.flip()
 		m.step(0.004)
 	return m
+
+
+func _music() -> void:
+	var a = Audio.new()
+	_expect(a.bar_count() == 7 and a.bar_length() == 16, "seven bars of 16 steps")
+	_expect(a.drums_at(0, 0) != a.drums_at(0, 1), "gate 1 and gate 2 differ")
+	# Minimal bar, step 0 is the kick. The with-clap bar puts a clap on step 4.
+	_expect((a.drums_at(0, 0) & 1) != 0, "first stone of gate 1 is a kick")
+	_expect((a.drums_at(4, 2) & 1) != 0 and (a.drums_at(4, 2) & 8) != 0, "clap bar step 4 is kick and clap")
+	_expect(a.bass_at(0, 0) > 0.0 and a.bass_at(2, 0) > a.bass_at(0, 0), "bass sits on the kick and higher on the offbeat")
+	_expect(a.bass_at(0, 1) != a.bass_at(8, 1), "second gate's bass moves")
+	_expect(a.variation_for(6) == 0 and a.variation_for(7) != 0, "the pattern changes again after the last speed")
 
 
 func _expect(cond: bool, msg: String) -> void:
