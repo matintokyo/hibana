@@ -111,7 +111,7 @@ var glow_tex: Texture2D
 var gem_tex: Texture2D
 var mote_tex: Texture2D
 var ring_tex: Texture2D
-var arch_tex: Texture2D
+var arch_tex: Array[Texture2D] = []
 var shadow_tex: Texture2D
 var ridge_far_tex: Texture2D
 var ridge_near_tex: Texture2D
@@ -654,22 +654,21 @@ func _place_arch(node: Node2D, p: RunModel.Platform) -> void:
 		fade = clampf(1.0 - (ahead - 13.5) / 2.5, 0.0, 1.0)
 	elif ahead < -1.2:
 		fade = clampf((ahead + 2.4) / 1.2, 0.0, 1.0)
-	var dest: Color = ACTS[p.gate_to % ACTS.size()]["edge"]
-	var pulse := 0.88 + 0.12 * sin(time * 2.6 + float(p.i))
 	var sprite: Sprite2D = node.get_node("sprite")
 	var label: Label = node.get_node("label")
-	# Texture is 520 by 300. The opening is the upper two thirds, so the
-	# stone sits in the doorway rather than under the feet.
-	var sc := 0.46 * cam_zoom
-	sprite.position = at + Vector2(0, -78.0 * sc)
+	# arch_*.png is 880 by 720. The stone center is authored at (440, 448)
+	# and the numeral at (440, 252). Scale tracks the stone so the feet
+	# stay on its side points. See ARCH_SCALE in tools/generate_art.py.
+	var sc := 0.295 * p.r * cam_zoom
+	sprite.texture = arch_tex[p.gate_to % arch_tex.size()]
+	sprite.position = at + Vector2(0, -88.0 * sc)
 	sprite.scale = Vector2(sc, sc)
-	sprite.modulate = Color(dest.r, dest.g, dest.b, fade * pulse)
+	sprite.modulate = Color(1, 1, 1, fade)
 	label.text = str(p.gate_to + 1)
-	label.position = sprite.position + Vector2(-40, -108.0 * sc)
-	label.size = Vector2(80, 32)
+	var number_at := at + Vector2(0, (252.0 - 448.0) * sc)
+	label.position = number_at + Vector2(-36, -16)
+	label.size = Vector2(72, 32)
 	label.modulate = Color(1, 1, 1, fade)
-	label.label_settings.font_color = Color(0.08, 0.1, 0.14, 1)
-	label.label_settings.outline_color = Color(dest.r, dest.g, dest.b, 0.95)
 
 
 func _make_arch() -> Node2D:
@@ -678,7 +677,7 @@ func _make_arch() -> Node2D:
 	arches_root.add_child(node)
 	var sprite := Sprite2D.new()
 	sprite.name = "sprite"
-	sprite.texture = arch_tex
+	sprite.texture = arch_tex[0]
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	node.add_child(sprite)
 	var label := Label.new()
@@ -688,10 +687,12 @@ func _make_arch() -> Node2D:
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var settings := LabelSettings.new()
 	settings.font = font_bold
-	settings.font_size = 22
-	settings.font_color = GOLD
-	settings.outline_size = 4
-	settings.outline_color = Color(0.04, 0.05, 0.08, 0.85)
+	settings.font_size = 18
+	settings.font_color = CREAM
+	settings.outline_size = 0
+	settings.shadow_size = 6
+	settings.shadow_color = Color(0.02, 0.03, 0.06, 0.62)
+	settings.shadow_offset = Vector2(0, 1)
 	label.label_settings = settings
 	node.add_child(label)
 	return node
@@ -1071,7 +1072,8 @@ func _load_textures() -> void:
 	gem_tex = load("res://assets/sprites/gem.png")
 	mote_tex = load("res://assets/sprites/mote.png")
 	ring_tex = load("res://assets/sprites/ring.png")
-	arch_tex = load("res://assets/sprites/arch.png")
+	for name in ["night", "tide", "storm", "ember"]:
+		arch_tex.append(load("res://assets/sprites/arch_%s.png" % name))
 	shadow_tex = load("res://assets/sprites/shadow.png")
 	ridge_far_tex = load("res://assets/sprites/ridge_far.png")
 	ridge_near_tex = load("res://assets/sprites/ridge_near.png")

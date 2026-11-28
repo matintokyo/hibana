@@ -580,39 +580,181 @@ def build_preview(tile: Image.Image, spark: Image.Image, gem: Image.Image, ring:
     print("  preview stones")
 
 
-def make_arch() -> Image.Image:
-    """A short, wide portal. White so the game can color it for the gate ahead."""
-    w, h = 520, 300
-    outer = Image.new("L", (w, h), 0)
-    od = ImageDraw.Draw(outer)
-    od.pieslice([28, 8, 492, 430], 180, 360, fill=255)
-    od.rectangle([28, 150, 64, 286], fill=255)
-    od.rectangle([456, 150, 492, 286], fill=255)
-    inner = Image.new("L", (w, h), 0)
-    ind = ImageDraw.Draw(inner)
-    ind.pieslice([70, 46, 450, 400], 180, 360, fill=255)
-    ind.rectangle([70, 168, 450, 300], fill=255)
-    band = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(band).arc([48, 26, 472, 410], 198, 342, fill=255, width=4)
-    mask = Image.new("L", (w, h), 0)
-    opx, ipx, mpx = outer.load(), inner.load(), mask.load()
-    for y in range(h):
-        for x in range(w):
-            if opx[x, y] and not ipx[x, y]:
-                mpx[x, y] = 255
-    mask = mask.filter(ImageFilter.GaussianBlur(0.8))
-    glow = mask.filter(ImageFilter.GaussianBlur(7))
+# Moon gate, authored so the stone center sits at STONE_X, STONE_Y.
+# The game scales by ARCH_SCALE * stone_radius * zoom and pins that point
+# on the stone. The numeral sits at NUMBER_X, NUMBER_Y.
+ARCH_W = 880
+ARCH_H = 720
+ARCH_CX = 440.0
+ARCH_RX = 252.0
+ARCH_RY = 236.0
+ARCH_CY = 392.0
+ARCH_FOOT = 456.0
+STONE_X = 440.0
+STONE_Y = 448.0
+NUMBER_X = 440.0
+NUMBER_Y = 252.0
+ARCH_SCALE = 0.295
+
+
+_ARCH_CACHE = None
+
+
+def _arch_fields():
+    """Lighting channels for the gate, same packing as the stones."""
+    global _ARCH_CACHE
+    if _ARCH_CACHE is not None:
+        return _ARCH_CACHE
+    import numpy as np
+
+    w, h = ARCH_W, ARCH_H
+    dist = np.full((h, w), 1e6, np.float32)
+    along = np.zeros((h, w), np.float32)
+    inward = np.zeros((h, w), np.float32)
+    reach = np.ones((h, w), np.float32)
+
+    def stamp(px, py, hw, al, ix, iy):
+        rad = hw + 2.2
+        x0 = max(0, int(px - rad))
+        x1 = min(w, int(px + rad) + 1)
+        y0 = max(0, int(py - rad))
+        y1 = min(h, int(py + rad) + 1)
+        if x0 >= x1 or y0 >= y1:
+            return
+        xs = np.arange(x0, x1, dtype=np.float32) + 0.5
+        ys = np.arange(y0, y1, dtype=np.float32) + 0.5
+        gx, gy = np.meshgrid(xs, ys)
+        d = np.hypot(gx - px, gy - py)
+        sub_d = dist[y0:y1, x0:x1]
+        closer = d < sub_d
+        dist[y0:y1, x0:x1] = np.where(closer, d, sub_d)
+        along[y0:y1, x0:x1] = np.where(closer, al, along[y0:y1, x0:x1])
+        reach[y0:y1, x0:x1] = np.where(closer, hw, reach[y0:y1, x0:x1])
+        # Positive toward the opening.
+        signed = (gx - px) * ix + (gy - py) * iy
+        inward[y0:y1, x0:x1] = np.where(closer, signed, inward[y0:y1, x0:x1])
+
+    crown = ARCH_CY - ARCH_RY
+    span = ARCH_FOOT - crown
+    samples = 420
+    for i in range(samples + 1):
+        t = math.pi * i / samples
+        px = ARCH_CX + ARCH_RX * math.cos(t)
+        py = ARCH_CY - ARCH_RY * math.sin(t)
+        al = (ARCH_FOOT - py) / span
+        ivx = ARCH_CX - px
+        ivy = (ARCH_CY - ARCH_RY * 0.08) - py
+        norm = math.hypot(ivx, ivy) or 1.0
+        # Thick enough that the lacquer still reads after the game scales it down.
+        hw = 20.0 + 16.0 * (math.sin(t) ** 1.05)
+        stamp(px, py, hw, al, ivx / norm, ivy / norm)
+
+    for sgn in (-1.0, 1.0):
+        spring_x = ARCH_CX + sgn * ARCH_RX
+        foot_x = ARCH_CX + sgn * (ARCH_RX + 4.0)
+        steps = 40
+        for i in range(steps + 1):
+            u = i / steps
+            px = lerp(spring_x, foot_x, u)
+            py = lerp(ARCH_CY, ARCH_FOOT - 10.0, u)
+            al = (ARCH_FOOT - py) / span
+            stamp(px, py, 18.0, al, -sgn, 0.0)
+        # A short flat shoe, so the post stands on the stone instead of ending in a ball.
+        foot_cx = foot_x
+        foot_cy = ARCH_FOOT - 6.0
+        for i in range(17):
+            px = foot_cx + (i / 16.0 - 0.5) * 40.0
+            stamp(px, foot_cy, 10.0, 0.04, 0.0, -1.0)
+
+    al = np.clip(along, 0.0, 1.0)
+    bow = np.clip((al - (ARCH_FOOT - ARCH_CY) / span) / max(1e-3, ARCH_RY / span), 0.0, 1.0)
+    hw = np.maximum(reach, 1.0)
+    edge = dist / hw
+    cov = np.clip(1.0 - _np_smooth(hw - 1.35, hw + 1.35, dist), 0.0, 1.0)
+    s = np.clip(inward / hw, -1.25, 1.25)
+
+    # The face is the same bright lacquer as a stone. The dark values are only the lip.
+    light = 0.34 + 0.42 * np.power(al, 0.55)
+    light *= 1.0 - 0.18 * _np_smooth(0.1, 0.95, s)
+    light *= 1.0 - 0.55 * _np_smooth(0.86, 1.0, np.minimum(edge, 1.2))
+    yy, xx = np.mgrid[0:h, 0:w]
+    grain = 0.985 + 0.015 * np.sin(xx * 0.21 + np.sin(yy * 0.07))
+    light *= grain
+    crown_y = ARCH_CY - ARCH_RY
+    dx = (xx + 0.5 - ARCH_CX) / 96.0
+    dy = (yy + 0.5 - (crown_y + 6.0)) / 32.0
+    facet = np.exp(-(dx * dx + dy * dy)) * cov
+    light = np.clip(light + 0.95 * facet, 0.0, 1.0)
+
+    # Gold band on the outer lip, wide enough to survive the downscale, like the stone's rim.
+    band = _np_smooth(0.28, 0.62, edge) * (1.0 - _np_smooth(0.90, 1.04, edge))
+    band *= np.where(s < 0.15, 1.0, 0.28)
+    band *= 0.55 + 0.6 * np.power(al, 0.4)
+    inlay = np.exp(-(dist ** 2) / 2.4) * bow * 0.28
+    rim = np.clip(band + inlay, 0.0, 1.0)
+    spec = np.clip(facet * 1.05, 0.0, 1.0)
+    _ARCH_CACHE = (light, rim, spec, cov)
+    return _ARCH_CACHE
+
+
+def _np_smooth(e0, e1, x):
+    import numpy as np
+
+    t = np.clip((x - e0) / (e1 - e0 + 1e-6), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def make_arch(lo, hi, edge) -> Image.Image:
+    """A lacquer moon gate. Dark body, gold rim, one moon on the crown."""
+    import numpy as np
+
+    light, rim, spec, cov = _arch_fields()
+    h, w = cov.shape
+    body = np.empty((h, w, 3), np.float32)
+    for c in range(3):
+        body[..., c] = lo[c] + (hi[c] - lo[c]) * light
+    for c in range(3):
+        body[..., c] = body[..., c] + (edge[c] - body[..., c]) * rim
+    body[..., 0] = np.clip(body[..., 0] + 255.0 * spec, 0, 255)
+    body[..., 1] = np.clip(body[..., 1] + 250.0 * spec, 0, 255)
+    body[..., 2] = np.clip(body[..., 2] + 236.0 * spec, 0, 255)
+
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    haze = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-    haze.putalpha(glow.point(lambda a: int(a * 0.45)))
-    img.alpha_composite(haze)
-    body = Image.new("RGBA", (w, h), (255, 248, 236, 255))
-    body.putalpha(mask)
-    img.alpha_composite(body)
-    rim = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-    rim.putalpha(band.filter(ImageFilter.GaussianBlur(0.6)).point(lambda a: int(min(255, a * 1.3))))
-    img.alpha_composite(rim)
-    return img
+    px = np.zeros((h, w, 4), np.uint8)
+    px[..., 0] = body[..., 0].astype(np.uint8)
+    px[..., 1] = body[..., 1].astype(np.uint8)
+    px[..., 2] = body[..., 2].astype(np.uint8)
+    px[..., 3] = np.clip(cov * 255.0, 0, 255).astype(np.uint8)
+    img = Image.fromarray(px, "RGBA")
+
+    # Soft light in the opening, the color of the gate you are about to enter.
+    veil = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    vp = np.zeros((h, w, 4), np.float32)
+    yy, xx = np.mgrid[0:h, 0:w]
+    vx = (xx + 0.5 - ARCH_CX) / (ARCH_RX * 0.62)
+    vy = (yy + 0.5 - (ARCH_CY - ARCH_RY * 0.46)) / (ARCH_RY * 0.42)
+    ell = vx * vx + vy * vy
+    alpha = np.clip(1.0 - ell, 0.0, 1.0) ** 1.6
+    alpha *= 0.22
+    # Keep the veil in the upper opening so it does not wash the stone.
+    alpha *= np.clip((STONE_Y - 70 - yy) / 120.0, 0.0, 1.0)
+    glow_col = tuple(lerp(edge[c], 255.0, 0.42) for c in range(3))
+    for c in range(3):
+        vp[..., c] = glow_col[c]
+    vp[..., 3] = alpha * 255.0
+    veil = Image.fromarray(vp.astype(np.uint8), "RGBA")
+
+    mask = img.getchannel("A")
+    bloom = mask.filter(ImageFilter.GaussianBlur(7))
+    bloom_a = bloom.point(lambda a: int(a * 0.18))
+    haze_col = Image.new("RGBA", (w, h), (*tuple(int(c) for c in edge), 255))
+    haze_col.putalpha(bloom_a)
+
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    out.alpha_composite(haze_col)
+    out.alpha_composite(veil)
+    out.alpha_composite(img)
+    return out
 
 
 def main() -> None:
@@ -640,7 +782,8 @@ def main() -> None:
     save(kanji, "kanji.png")
     save(make_speaker(False), "speaker_on.png")
     save(make_speaker(True), "speaker_off.png")
-    save(make_arch(), "arch.png")
+    for name, pal in PALETTES.items():
+        save(make_arch(pal["lo"], pal["hi"], pal["edge"]), f"arch_{name}.png")
     save(make_icon(tile), "icon.png")
     # Project icon lives at the root as well.
     make_icon(tile).save(ROOT / "icon.png", "PNG", optimize=True)

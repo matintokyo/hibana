@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://0y6xnt4wydbv"
-path="res://.godot/imported/arch.png-9cfdae18154d1bac655c816fe484b54f.ctex"
+uid="uid://bik7jgpqb8eky"
+path="res://.godot/imported/arch_night.png-b513858130c9d541aaced16617387ae6.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/sprites/arch.png"
-dest_files=["res://.godot/imported/arch.png-9cfdae18154d1bac655c816fe484b54f.ctex"]
+source_file="res://assets/sprites/arch_night.png"
+dest_files=["res://.godot/imported/arch_night.png-b513858130c9d541aaced16617387ae6.ctex"]
 
 [params]
 
