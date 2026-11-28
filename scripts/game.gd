@@ -9,6 +9,16 @@ const GOLD := Color("F0D69C")
 const MUTED := Color("B7C0D0")
 const ROSE := Color("FFB089")
 const CYAN := Color("B8F4FF")
+## Pearl, gold, rose, tide, violet, ember, jade. White crystal, tinted.
+const GEM_COLORS: Array[Color] = [
+	Color("F6F1E7"),
+	Color("F0D69C"),
+	Color("FFB089"),
+	Color("9EE7E0"),
+	Color("D7B6F5"),
+	Color("FF9A62"),
+	Color("8FCB9B"),
+]
 
 const ACTS := [
 	{
@@ -83,8 +93,11 @@ var runs := 0
 var final_score := 0
 var final_reason := ""
 var final_perfects := 0
-var final_gems := 0
 var final_gate := 1
+var set_left := 0.0
+var socket_glint: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var socket_at: Array[Vector2] = []
+var catches: Array = []
 var showed_new := false
 
 var ignite := {}
@@ -154,6 +167,9 @@ var over_score: Label
 var over_best: Label
 var over_meta: Label
 var over_hint: Label
+var socket_rings: Array[TextureRect] = []
+var socket_gems: Array[TextureRect] = []
+var catch_root: Node2D
 var pause_label: Label
 var pause_hint: Label
 var sound_button: TextureButton
@@ -319,10 +335,26 @@ func _consume(events: Array) -> void:
 				trauma = maxf(trauma, 0.34)
 				_floater("CLOSE", _project(event["x"], event["z"]) + Vector2(0, -28), ROSE, 22)
 			"gem":
+				var color_i := int(event["color"])
+				var tint: Color = GEM_COLORS[color_i]
+				var at := _project(float(event["x"]), float(event["z"]))
 				audio.gem()
-				score_punch = maxf(score_punch, 1.1)
-				_floater("GEM", _project(model.px, model.pz) + Vector2(0, -46), CYAN, 22)
-				_burst(spark.position, 6, CYAN, 80.0)
+				score_punch = maxf(score_punch, 1.12)
+				_floater("+50", at + Vector2(0, -42), tint, 24)
+				_burst(at, 7, tint, 90.0)
+				if bool(event["fresh"]):
+					_catch_gem(at, color_i)
+				else:
+					socket_glint[color_i] = 1.0
+				if bool(event["set"]):
+					audio.gem_set()
+					set_left = 1.15
+					score_punch = maxf(score_punch, 1.28)
+					flash_a = maxf(flash_a, 0.22)
+					trauma = maxf(trauma, 0.2)
+					_floater("+1000", at + Vector2(0, -78), GOLD, 34)
+					for i in GEM_COLORS.size():
+						_burst(at, 3, GEM_COLORS[i], 140.0)
 			"lantern":
 				audio.lantern()
 				score_punch = maxf(score_punch, 1.14)
@@ -352,7 +384,6 @@ func _begin_death() -> void:
 	final_score = model.score
 	final_reason = model.death_reason
 	final_perfects = model.perfects
-	final_gems = model.gems
 	final_gate = model.gate + 1
 	spark_draw = spark.position
 	var dir := Vector2(model.lat * PIX_X, -PIX_Z).normalized()
@@ -473,6 +504,8 @@ func _zoom_to_fit() -> float:
 	for i in range(maxi(0, model.next_index - 1), last + 1):
 		var p: RunModel.Platform = model.platforms[i]
 		max_dx = maxf(max_dx, absf(p.x - model.px))
+		if p.alt != null:
+			max_dx = maxf(max_dx, absf((p.alt as RunModel.Platform).x - model.px))
 	var need := max_dx * PIX_X + 80.0
 	return half / maxf(need, 1.0)
 
@@ -560,8 +593,12 @@ func _update_tiles() -> void:
 	for i in range(first, last + 1):
 		if slot >= pool.size():
 			break
-		_bind_tile(pool[slot], model.platforms[i], act, base_i, blend)
+		var stone: RunModel.Platform = model.platforms[i]
+		_bind_tile(pool[slot], stone, act, base_i, blend)
 		slot += 1
+		if stone.alt != null and slot < pool.size():
+			_bind_tile(pool[slot], stone.alt, act, base_i, blend)
+			slot += 1
 	for j in range(slot, pool.size()):
 		(pool[j]["root"] as Node2D).visible = false
 	var stale: Array = []
@@ -622,14 +659,28 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	glow.scale = Vector2(gs, gs * 0.72)
 	glow.position = Vector2(0, -2.0)
 	var gem: Sprite2D = view["gem"]
-	var show_gem := p.gem and p.i >= model.next_index
+	var gem_glow: Sprite2D = view["gem_glow"]
+	var show_gem := p.gem_color >= 0 and p.i >= model.next_index
 	gem.visible = show_gem
+	gem_glow.visible = show_gem
 	if show_gem:
-		var gscl := 0.20 * cam_zoom
+		var tint: Color = GEM_COLORS[p.gem_color]
+		var bob := sin(time * 2.6 + float(p.i)) * 2.6
+		var gem_at := Vector2(0, -30.0 * cam_zoom + bob)
+		var gscl := 0.40 * cam_zoom
 		gem.scale = Vector2(gscl, gscl)
-		gem.position = Vector2(0, -20.0 * cam_zoom + sin(time * 2.6 + float(p.i)) * 2.4)
-		gem.rotation = sin(time * 0.7 + float(p.i)) * 0.16
-		gem.modulate = Color(1, 1, 1, fade)
+		gem.position = gem_at
+		gem.rotation = sin(time * 0.7 + float(p.i)) * 0.12
+		# Ahead of the spark, the gem stays solid so the arm can be read.
+		var gem_fade := fade
+		if ahead > 0.0:
+			gem_fade = 1.0
+			if screen_y < limit + 54.0:
+				gem_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+		gem.modulate = Color(tint.r, tint.g, tint.b, gem_fade)
+		gem_glow.position = gem_at
+		gem_glow.scale = Vector2.ONE * 0.72 * cam_zoom
+		gem_glow.modulate = Color(tint.r, tint.g, tint.b, 0.62 * gem_fade)
 
 
 func _update_arches() -> void:
@@ -937,13 +988,16 @@ func _update_hud(dt: float) -> void:
 	if hud_gate.label_settings.font_color != gate_color:
 		hud_gate.label_settings.font_color = gate_color
 	_place(hud_gate, 0.0, top + 96.0, vp.x, 26.0)
+	if state != Phase.OVER:
+		_layout_sockets(top + 126.0, vp.x)
 	if hud_best.text != best_text:
 		hud_best.text = best_text
-	_place(hud_best, 0.0, top + 122.0, vp.x, 28.0)
+	_place(hud_best, 0.0, top + 160.0, vp.x, 28.0)
 	var combo_text := "×%d" % model.multiplier()
 	if hud_combo.text != combo_text:
 		hud_combo.text = combo_text
-	_place(hud_combo, 0.0, top + (150.0 if best > 0 else 122.0), vp.x, 30.0)
+	_place(hud_combo, 0.0, top + (190.0 if best > 0 else 160.0), vp.x, 30.0)
+	_update_catches(dt)
 	var y := vp.y * 0.60
 	over_reason.text = _reason_copy(final_reason)
 	_place(over_reason, 0.0, y, vp.x, 32.0)
@@ -961,6 +1015,8 @@ func _update_hud(dt: float) -> void:
 		y += 30.0
 	over_meta.text = _meta_line()
 	_place(over_meta, 0.0, y, vp.x, 28.0)
+	if state == Phase.OVER:
+		_layout_sockets(y + 36.0, vp.x)
 	over_hint.modulate.a = 0.5 + 0.5 * (0.5 + 0.5 * sin(time * 2.6))
 	_place(over_hint, 0.0, vp.y - bottom - 72.0, vp.x, 36.0)
 	_place(pause_label, 0.0, vp.y * 0.40, vp.x, 60.0)
@@ -974,8 +1030,6 @@ func _meta_line() -> String:
 	parts.append("Gate %d" % final_gate)
 	if final_perfects > 0:
 		parts.append("%d perfect" % final_perfects)
-	if final_gems > 0:
-		parts.append("%d gem%s" % [final_gems, "s" if final_gems != 1 else ""])
 	return "  ·  ".join(parts)
 
 
@@ -987,6 +1041,74 @@ func _reason_copy(reason: String) -> String:
 			return "Too late"
 		_:
 			return "Off the edge"
+
+
+func _socket_lit(i: int) -> bool:
+	if set_left > 0.0:
+		var age := 1.15 - set_left
+		return age < 0.42 + float(i) * 0.07
+	return model.gem_filled[i]
+
+
+func _layout_sockets(y: float, vp_x: float) -> void:
+	if socket_rings.is_empty():
+		return
+	set_left = maxf(0.0, set_left - get_process_delta_time())
+	var show := state != Phase.TITLE
+	var side := 26.0
+	var gap := 7.0
+	var row := side * 7.0 + gap * 6.0
+	var x := (vp_x - row) * 0.5
+	for i in 7:
+		var at := Vector2(x + float(i) * (side + gap), y)
+		socket_at[i] = at + Vector2(side * 0.5, side * 0.5)
+		var lit := show and _socket_lit(i)
+		var pulse := 1.0 + 0.2 * socket_glint[i]
+		if set_left > 0.35:
+			pulse = 1.0 + 0.16 * (0.5 + 0.5 * sin(time * 16.0 + float(i)))
+		var ring := socket_rings[i]
+		ring.visible = show
+		ring.position = at
+		ring.size = Vector2(side, side)
+		var tint: Color = GEM_COLORS[i]
+		ring.modulate = Color(tint.r, tint.g, tint.b, 0.9 if lit else 0.32)
+		var gem := socket_gems[i]
+		gem.visible = lit
+		gem.position = at + Vector2(side, side) * (1.0 - pulse) * 0.5
+		gem.size = Vector2(side, side) * pulse
+		gem.modulate = tint
+		socket_glint[i] = maxf(0.0, socket_glint[i] - get_process_delta_time() * 2.2)
+
+
+func _catch_gem(from: Vector2, color_i: int) -> void:
+	var sprite := Sprite2D.new()
+	sprite.texture = gem_tex
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	sprite.modulate = GEM_COLORS[color_i]
+	sprite.position = from
+	catch_root.add_child(sprite)
+	catches.append({"sprite": sprite, "from": from, "color": color_i, "t": 0.0})
+
+
+func _update_catches(dt: float) -> void:
+	var kept: Array = []
+	for item in catches:
+		item["t"] = float(item["t"]) + dt / 0.46
+		var u := clampf(float(item["t"]), 0.0, 1.0)
+		var e := u * u * (3.0 - 2.0 * u)
+		var color_i := int(item["color"])
+		var target: Vector2 = socket_at[color_i] if socket_at.size() == 7 else item["from"]
+		var sprite: Sprite2D = item["sprite"]
+		sprite.position = (item["from"] as Vector2).lerp(target, e)
+		var sc := lerpf(0.36, 0.15, e) * cam_zoom
+		sprite.scale = Vector2(sc, sc)
+		sprite.modulate.a = 1.0 if u < 0.86 else (1.0 - u) / 0.14
+		if u < 1.0:
+			kept.append(item)
+		else:
+			socket_glint[color_i] = 1.0
+			sprite.queue_free()
+	catches = kept
 
 
 func _place(label: Label, x: float, y: float, w: float, h: float) -> void:
@@ -1144,7 +1266,7 @@ func _build_world() -> void:
 	tiles_root = Node2D.new()
 	tiles_root.y_sort_enabled = true
 	add_child(tiles_root)
-	for _i in 28:
+	for _i in 36:
 		pool.append(_make_tile())
 	arches_root = Node2D.new()
 	add_child(arches_root)
@@ -1217,13 +1339,21 @@ func _make_tile() -> Dictionary:
 	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	glow.material = mat
 	root.add_child(glow)
+	var gem_glow := Sprite2D.new()
+	gem_glow.texture = glow_tex
+	gem_glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var gem_mat := CanvasItemMaterial.new()
+	gem_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	gem_glow.material = gem_mat
+	gem_glow.visible = false
+	root.add_child(gem_glow)
 	var gem := Sprite2D.new()
 	gem.texture = gem_tex
 	gem.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	gem.visible = false
 	root.add_child(gem)
 	root.visible = false
-	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem": gem}
+	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem}
 
 
 func _make_line(tail: Color, mid: Color, head: Color) -> Line2D:
@@ -1291,6 +1421,27 @@ func _build_hud() -> void:
 	sound_button.modulate = Color(1, 1, 1, 0.8)
 	sound_button.pressed.connect(_on_sound_pressed)
 	hud.add_child(sound_button)
+	socket_at.resize(7)
+	for i in 7:
+		var ring := TextureRect.new()
+		ring.texture = ring_tex
+		ring.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ring.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ring.visible = false
+		hud.add_child(ring)
+		socket_rings.append(ring)
+		var sock := TextureRect.new()
+		sock.texture = gem_tex
+		sock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		sock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sock.visible = false
+		sock.modulate = GEM_COLORS[i]
+		hud.add_child(sock)
+		socket_gems.append(sock)
+	catch_root = Node2D.new()
+	layer.add_child(catch_root)
 
 
 func _label(text: String, font: Font, size: int, color: Color, outline: int) -> Label:

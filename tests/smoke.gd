@@ -21,7 +21,7 @@ func _initialize() -> void:
 	_expect(clean.score > clean.cleared, "style scores above distance (%d > %d)" % [clean.score, clean.cleared])
 	_expect(clean.multiplier() == clean.combo + 1, "perfects raise the multiplier (×%d)" % clean.multiplier())
 	_multiplier_resets()
-	_expect(clean.gems > 0, "gems collected (%d)" % clean.gems)
+	_forks()
 	_expect(clean.lanterns > 0, "lanterns appear (%d)" % clean.lanterns)
 	_expect(clean.gate >= 3, "gates are passed on the path (%d)" % clean.gate)
 	_expect(clean.speed <= Model.MAX_SPEED + 0.001, "speed capped")
@@ -138,6 +138,153 @@ func _bot(seed: int, n: int, bias: float, do_flip: bool):
 					m.flip()
 		m.step(0.004)
 	return m
+
+
+func _forks() -> void:
+	var m = Model.new()
+	m.setup(1)
+	m._ensure(400.0)
+	var forks := 0
+	var gate_hit := false
+	for p in m.platforms:
+		if p.alt == null:
+			continue
+		forks += 1
+		var arm = p.alt
+		_expect(is_equal_approx(arm.z, p.z), "the other arm shares the beat")
+		if p.gate_to > 0 or arm.gate_to > 0:
+			gate_hit = true
+	_expect(forks > 4, "forks show up along the run (%d)" % forks)
+	_expect(not gate_hit, "a gate stone is never on an arm")
+	# The join is the beat after the last arm stone of a fork. Both arms end on it.
+	var joined := 0
+	for i in range(1, m.platforms.size()):
+		var prev = m.platforms[i - 1]
+		var here = m.platforms[i]
+		if prev.alt != null and here.alt == null and here.turn_from != 0.0:
+			var arm = prev.alt
+			var stay_step := Vector2(here.x - prev.x, here.z - prev.z)
+			var steer_step := Vector2(here.x - arm.x, here.z - arm.z)
+			_expect(is_equal_approx(stay_step.y, 1.0) and is_equal_approx(steer_step.y, 1.0), "both arms step onto the join")
+			_expect(is_equal_approx(absf(stay_step.x), 1.0) and is_equal_approx(absf(steer_step.x), 1.0), "both arms meet from opposite sides")
+			joined += 1
+	_expect(joined > 0, "the arms meet (%d)" % joined)
+	_gem_score()
+	_choice_perfect()
+	_ride_gem()
+
+
+func _gem_stone(color: int):
+	var p = Model.Platform.new()
+	p.gem = true
+	p.gem_color = color
+	p.r = 1.1
+	return p
+
+
+func _gem_score() -> void:
+	var m = Model.new()
+	m.setup(2)
+	var base: int = m.score
+	m._award(_gem_stone(0), [])
+	_expect(m.score == base + Model.GEM_SCORE + 1, "a gem is a flat +50 (%d)" % m.score)
+	_expect(m.gem_kinds_filled() == 1, "the first color fills a socket")
+	base = m.score
+	m._award(_gem_stone(0), [])
+	_expect(m.score == base + Model.GEM_SCORE + 1, "the same color pays +50 again")
+	_expect(m.gem_kinds_filled() == 1, "the same color does not fill a second socket")
+	for c in range(1, Model.GEM_KINDS - 1):
+		m._award(_gem_stone(c), [])
+	_expect(m.gem_kinds_filled() == Model.GEM_KINDS - 1, "six colors sit in the row")
+	base = m.score
+	m._award(_gem_stone(Model.GEM_KINDS - 1), [])
+	_expect(m.score == base + Model.GEM_SCORE + Model.SET_SCORE + 1, "a full set pays +1000 (%d)" % (m.score - base))
+	_expect(m.gem_kinds_filled() == 0, "the set empties the row")
+
+
+func _fork_decision(m) -> RunModel.Platform:
+	for i in range(1, m.platforms.size()):
+		if m.platforms[i].alt != null:
+			return m.platforms[i - 1]
+	return null
+
+
+func _choice_perfect() -> void:
+	var m = Model.new()
+	m.setup(4)
+	m._ensure(80.0)
+	var decision: RunModel.Platform = _fork_decision(m)
+	m.px = decision.x
+	m.pz = decision.z
+	m.lat = decision.lat
+	m.flip()
+	var events: Array = []
+	m._award(decision, events)
+	var perfect := false
+	for event in events:
+		if str(event["type"]) == "perfect":
+			perfect = true
+	_expect(perfect and m.perfects == 1, "a centered steer is a perfect")
+	var wide = Model.new()
+	wide.setup(4)
+	wide._ensure(80.0)
+	var again: RunModel.Platform = _fork_decision(wide)
+	wide.px = again.x + 0.62
+	wide.pz = again.z
+	wide.lat = again.lat
+	wide.combo = 4
+	wide.flip()
+	wide._award(again, [])
+	_expect(wide.perfects == 0 and wide.combo == 0, "a wide steer is not a perfect")
+	var stay = Model.new()
+	stay.setup(4)
+	stay._ensure(80.0)
+	var held: RunModel.Platform = _fork_decision(stay)
+	stay.px = held.x
+	stay.pz = held.z
+	stay.lat = held.lat
+	stay.combo = 4
+	stay._award(held, [])
+	_expect(stay.perfects == 0 and stay.combo == 4, "staying straight keeps the streak")
+
+
+func _ride_gem() -> void:
+	var m = Model.new()
+	m.setup(4)
+	m._ensure(80.0)
+	var steer := false
+	var decision := -1.0
+	var color := -1
+	for p in m.platforms:
+		if p.alt != null and (p.gem or p.alt.gem):
+			decision = p.z - 1.0
+			steer = p.alt.gem
+			color = p.gem_color if p.gem else p.alt.gem_color
+			break
+	_expect(decision > 0.0 and color >= 0, "a gem sits on one arm")
+	var took := false
+	var aim = null
+	var guard := 0
+	var gained := 0
+	while m.alive and m.pz < decision + 12.0 and guard < 80000:
+		guard += 1
+		if steer and not took and m.pz < decision and m.pz + m.speed * 0.004 >= decision:
+			m.flip()
+			took = true
+		else:
+			var on_steer: bool = steer and (took or m.pz >= decision)
+			if aim == null or m.lat * aim.exit > 0.0:
+				aim = m.next_corner_on(m.pz - 0.2, on_steer)
+			if aim != null and m.lat * aim.exit < 0.0:
+				var target: float = aim.z
+				if m.pz < target and m.pz + m.speed * 0.004 >= target:
+					m.flip()
+		var before: int = m.score
+		m.step(0.004)
+		if m.score - before >= Model.GEM_SCORE:
+			gained += m.score - before
+	_expect(m.alive, "the gem arm can be ridden (reason=%s z=%.1f)" % [m.death_reason, m.pz])
+	_expect(gained >= Model.GEM_SCORE, "riding the gem arm pays +50 (%d)" % gained)
 
 
 func _music() -> void:

@@ -16,9 +16,15 @@ const GATE_SPEEDS: Array[float] = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15]
 const GATE_BARS: Array[int] = [1, 2, 4, 6, 8, 12, 16]
 const PERFECT_DIST := 0.34
 const NEAR_DIST := 0.52
-const GEM_DIST := 0.40
 const LOOKAHEAD := 16.0
 const SUBSTEP := 0.004
+## A fork is six beats, the same on both arms, so the gate still ends on the downbeat.
+const FORK_LEN := 6
+const FORK_GAP := 32
+const FORK_FIRST := 20
+const GEM_SCORE := 50
+const SET_SCORE := 1000
+const GEM_KINDS := 7
 
 var platforms: Array = []
 var px: float = 0.0
@@ -32,8 +38,9 @@ var score: int = 0
 var combo: int = 0
 var max_combo: int = 0
 var perfects: int = 0
-var gems: int = 0
 var lanterns: int = 0
+## One flag per gem color. A full set pays out and clears these.
+var gem_filled: Array[bool] = [false, false, false, false, false, false, false]
 var cleared: int = 0
 var next_index: int = 1
 var death_reason: String = ""
@@ -48,6 +55,7 @@ var _leg_i: int = 0
 var _recent_short: int = 0
 var _corner_count: int = 0
 var _scripted: Array[int] = [3, 3, 2]
+var _fork_at: int = FORK_FIRST
 var _flip_x: float = 0.0
 var _flip_z: float = 0.0
 var _flip_valid: bool = false
@@ -60,8 +68,16 @@ class Platform:
 	var z: float = 0.0
 	var r: float = 1.1
 	var corner: bool = false
+	## An optional turn. Staying is legal. Steering is judged like any other turn.
+	var choice: bool = false
 	var lantern: bool = false
 	var gem: bool = false
+	var gem_color: int = -1
+	## The other arm at this same beat. Null on the shared stones and on the join.
+	var alt = null
+	## When set, this corner only counts if you arrived facing this way.
+	## The other arm rides the join straight and keeps its streak.
+	var turn_from: float = 0.0
 	var gate_to: int = 0
 	var lat: float = 1.0
 	var exit: float = 1.0
@@ -80,7 +96,7 @@ func setup(new_seed: int) -> void:
 	combo = 0
 	max_combo = 0
 	perfects = 0
-	gems = 0
+	gem_filled = [false, false, false, false, false, false, false]
 	lanterns = 0
 	cleared = 0
 	next_index = 1
@@ -92,6 +108,7 @@ func setup(new_seed: int) -> void:
 	_leg_i = 0
 	_recent_short = 0
 	_corner_count = 0
+	_fork_at = FORK_FIRST
 	_flip_valid = false
 	seed_value = new_seed
 	_rng.seed = new_seed
@@ -121,12 +138,32 @@ func step(dt: float) -> Array:
 
 
 func next_corner(from_z: float) -> Platform:
+	return next_corner_on(from_z, _riding_steer())
+
+
+## The next turn on the arm the spark is actually riding.
+func next_corner_on(from_z: float, steer: bool) -> Platform:
 	var start := maxi(0, int(floor(from_z)))
 	for i in range(start, platforms.size()):
-		var p: Platform = platforms[i]
-		if p.corner and p.z >= from_z - 0.08:
-			return p
+		var main: Platform = platforms[i]
+		if steer and main.alt != null:
+			var arm: Platform = main.alt
+			if arm.corner and arm.z >= from_z - 0.08:
+				return arm
+			continue
+		if main.corner and main.z >= from_z - 0.08:
+			if steer and not is_zero_approx(main.turn_from):
+				continue
+			return main
 	return null
+
+
+func gem_kinds_filled() -> int:
+	var n := 0
+	for have in gem_filled:
+		if have:
+			n += 1
+	return n
 
 
 func gate_at(t: float) -> int:
@@ -187,9 +224,9 @@ func _integrate(h: float, events: Array) -> void:
 		_die(events)
 		return
 	while alive and next_index < platforms.size() and (platforms[next_index] as Platform).z <= pz:
-		var p: Platform = platforms[next_index]
-		var l1 := absf(px - p.x) + absf(pz - p.z)
-		if l1 > p.r + SUPPORT_EPS + 0.12:
+		var main: Platform = platforms[next_index]
+		var p := _stone_here(main, px, pz)
+		if p == null:
 			_die(events)
 			return
 		_award(p, events)
@@ -216,19 +253,39 @@ func _award(p: Platform, events: Array) -> void:
 		gained += 2
 		lanterns += 1
 		events.append({"type": "lantern", "x": p.x, "z": p.z})
-	if p.gem:
-		var dist := Vector2(px - p.x, pz - p.z).length()
-		if dist <= GEM_DIST:
-			gems += 1
-			gained += 1
-			events.append({"type": "gem", "x": p.x, "z": p.z})
-	if p.corner:
+	var bonus := 0
+	if p.gem_color >= 0:
+		bonus += GEM_SCORE
+		var fresh := not gem_filled[p.gem_color]
+		if fresh:
+			gem_filled[p.gem_color] = true
+		var completed := fresh and gem_kinds_filled() == GEM_KINDS
+		if completed:
+			bonus += SET_SCORE
+			for k in GEM_KINDS:
+				gem_filled[k] = false
+		events.append({
+			"type": "gem",
+			"x": p.x,
+			"z": p.z,
+			"color": p.gem_color,
+			"fresh": fresh,
+			"set": completed,
+		})
+	# Every chosen turn, including the tap onto a fork, is a perfect only
+	# when the flip lands near the center of that stone.
+	if (p.choice and _turned_here(p)) or _counts_as_corner(p):
 		_score_corner(p, events)
-	score += gained * multiplier()
+	# The gem and the set are flat. The perfect streak still multiplies the stone.
+	score += gained * multiplier() + bonus
 	if p.gate_to > gate:
 		gate = p.gate_to
 		speed = _speed_for(gate)
 		events.append({"type": "gate", "gate": gate + 1, "x": p.x, "z": p.z})
+
+
+func _turned_here(p: Platform) -> bool:
+	return _flip_valid and absf(_flip_z - p.z) <= p.r * 0.72 and lat * p.exit > 0.0
 
 
 func _score_corner(p: Platform, events: Array) -> void:
@@ -266,9 +323,10 @@ func _die(events: Array) -> void:
 
 func _classify() -> String:
 	if _flip_valid:
+		var near := _nearest_stone(_flip_x, _flip_z)
 		var fi := clampi(int(round(_flip_z)), 0, platforms.size() - 1)
-		var fp: Platform = platforms[fi]
-		if not fp.corner:
+		var fp: Platform = near if near != null else platforms[fi]
+		if not fp.corner or (not is_zero_approx(fp.turn_from) and not is_equal_approx(_arrival_lat(fp), fp.turn_from)):
 			var ahead := _next_corner_index(fi)
 			if ahead >= 0 and (platforms[ahead] as Platform).z - _flip_z > 0.45:
 				return "early"
@@ -287,13 +345,18 @@ func _corner_near(z: float) -> Platform:
 	var best: Platform = null
 	var best_d := 99.0
 	for j in range(maxi(0, i - 4), mini(platforms.size(), i + 5)):
-		var p: Platform = platforms[j]
-		if not p.corner:
-			continue
-		var d := absf(p.z - z)
-		if d < best_d:
-			best_d = d
-			best = p
+		var main: Platform = platforms[j]
+		var stones: Array = [main]
+		if main.alt != null:
+			stones.append(main.alt)
+		for stone in stones:
+			var p: Platform = stone
+			if not p.corner:
+				continue
+			var d := absf(p.z - z) + absf(p.x - px) * 0.15
+			if d < best_d:
+				best_d = d
+				best = p
 	return best
 
 
@@ -309,16 +372,90 @@ func _support_at(x: float, z: float) -> int:
 		return -1
 	var i := clampi(int(round(z)), 0, platforms.size() - 1)
 	for j in range(maxi(0, i - 3), mini(platforms.size(), i + 4)):
-		var p: Platform = platforms[j]
-		if absf(x - p.x) + absf(z - p.z) <= p.r + SUPPORT_EPS:
+		var main: Platform = platforms[j]
+		if _on_stone(main, x, z) or (main.alt != null and _on_stone(main.alt, x, z)):
 			return j
 	return -1
+
+
+func _on_stone(p: Platform, x: float, z: float) -> bool:
+	return absf(x - p.x) + absf(z - p.z) <= p.r + SUPPORT_EPS
+
+
+func _stone_here(main: Platform, x: float, z: float) -> Platform:
+	var best: Platform = null
+	var best_d := 99.0
+	var stones: Array = [main]
+	if main.alt != null:
+		stones.append(main.alt)
+	for stone in stones:
+		var p: Platform = stone
+		var d := absf(x - p.x) + absf(z - p.z)
+		if d <= p.r + SUPPORT_EPS + 0.12 and d < best_d:
+			best = p
+			best_d = d
+	return best
+
+
+func _nearest_stone(x: float, z: float) -> Platform:
+	if platforms.is_empty():
+		return null
+	var i := clampi(int(round(z)), 0, platforms.size() - 1)
+	var best: Platform = null
+	var best_d := 99.0
+	for j in range(maxi(0, i - 4), mini(platforms.size(), i + 5)):
+		var main: Platform = platforms[j]
+		var stones: Array = [main]
+		if main.alt != null:
+			stones.append(main.alt)
+		for stone in stones:
+			var p: Platform = stone
+			var d := absf(x - p.x) + absf(z - p.z)
+			if d < best_d:
+				best = p
+				best_d = d
+	return best
+
+
+func _arrival_lat(p: Platform) -> float:
+	if _flip_valid and absf(_flip_z - p.z) <= p.r * 0.72:
+		return -lat
+	return lat
+
+
+func _counts_as_corner(p: Platform) -> bool:
+	if not p.corner:
+		return false
+	if is_zero_approx(p.turn_from):
+		return true
+	return is_equal_approx(_arrival_lat(p), p.turn_from)
+
+
+func _riding_steer() -> bool:
+	if platforms.is_empty():
+		return false
+	var i := clampi(int(round(pz)), 0, platforms.size() - 1)
+	for j in range(maxi(0, i - 1), mini(platforms.size(), i + 4)):
+		var main: Platform = platforms[j]
+		if main.alt == null:
+			continue
+		var arm: Platform = main.alt
+		var steer_d := absf(px - arm.x) + absf(pz - arm.z)
+		var stay_d := absf(px - main.x) + absf(pz - main.z)
+		if steer_d + 0.08 < stay_d:
+			return true
+	return false
 
 
 func _ensure(limit_z: float) -> void:
 	var guard := 0
 	while (platforms.is_empty() or _gz < limit_z) and guard < 80:
 		guard += 1
+		if not platforms.is_empty() and platforms.size() == _fork_at:
+			if _fork_fits(platforms.size()):
+				_place_fork()
+				continue
+			_fork_at += 1
 		if _left <= 0:
 			if not platforms.is_empty():
 				_glat = -_glat
@@ -343,11 +480,84 @@ func _ensure(limit_z: float) -> void:
 			if _corner_count % 7 == 0:
 				p.lantern = true
 				p.r = minf(1.40, p.r + 0.24)
-		elif p.i > 4 and _rng.randf() < 0.20:
-			p.gem = true
 		p.gate_to = int(_gate_at_stone.get(p.i, 0))
 		platforms.append(p)
 		_left -= 1
+
+
+func _fork_fits(start: int) -> bool:
+	if start < FORK_FIRST:
+		return false
+	if _gate_at_stone.has(start - 1):
+		return false
+	for k in FORK_LEN:
+		if _gate_at_stone.has(start + k):
+			return false
+	return true
+
+
+## Six beats. The stay arm continues the heading you already have.
+## The steer arm is the mirror, hung off those beats. Both meet on the last stone.
+func _place_fork() -> void:
+	var decision: Platform = platforms.back()
+	var h := decision.lat
+	if is_zero_approx(h):
+		h = _glat
+	# Staying is not a turn. Steering is, and it is judged from this stone's center.
+	decision.corner = false
+	decision.choice = true
+	decision.exit = -h
+	var x0 := decision.x
+	var z0 := decision.z
+	var stay_steps := [1, 2, 3, 2, 1, 0]
+	var steer_steps := [-1, -2, -3, -2, -1, 0]
+	var stay_head := [h, h, h, -h, -h, -h]
+	var steer_head := [-h, -h, -h, h, h]
+	var gem_on_steer := _rng.randf() < 0.5
+	var color := _rng.randi_range(0, GEM_KINDS - 1)
+	var start := platforms.size()
+	for n in FORK_LEN:
+		var p := Platform.new()
+		p.i = platforms.size()
+		p.x = x0 + float(stay_steps[n]) * h
+		p.z = z0 + float(n + 1)
+		p.lat = stay_head[n]
+		p.exit = stay_head[n]
+		p.r = _radius_for(p.i)
+		if n == 2:
+			p.corner = true
+			p.exit = -h
+		elif n == FORK_LEN - 1:
+			p.corner = true
+			p.exit = h
+			p.turn_from = -h
+		if n == 2 and not gem_on_steer:
+			p.gem = true
+			p.gem_color = color
+		p.gate_to = int(_gate_at_stone.get(p.i, 0))
+		platforms.append(p)
+		_gx = p.x
+		_gz = p.z
+		if n >= FORK_LEN - 1:
+			continue
+		var arm := Platform.new()
+		arm.i = p.i
+		arm.x = x0 + float(steer_steps[n]) * h
+		arm.z = p.z
+		arm.lat = steer_head[n]
+		arm.exit = steer_head[n]
+		arm.r = p.r
+		if n == 2:
+			arm.corner = true
+			arm.exit = h
+			arm.gem = gem_on_steer
+			if gem_on_steer:
+				arm.gem_color = color
+		p.alt = arm
+	_glat = h
+	_left = _roll_leg()
+	_leg_i += 1
+	_fork_at = start + FORK_GAP
 
 
 func _roll_leg() -> int:

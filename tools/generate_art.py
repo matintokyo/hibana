@@ -204,30 +204,31 @@ def make_spark() -> Image.Image:
 
 
 def make_gem() -> Image.Image:
+    """A lacquer crystal in white and warm gray, so a tint can turn it any color."""
     w = h = 192
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    cx, cy = w / 2, h / 2 + 4
-    # Soft halo.
+    cx, cy = w / 2, h / 2 + 2
     halo = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     hp = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    _radial(hp, w, h, cx, cy, 70, (0.55, 0.9, 1.0, 0.55), power=1.8)
+    _radial(hp, w, h, cx, cy - 6, 78, (1.0, 0.96, 0.90, 0.62), power=1.7)
     halo = _to_image(hp, w, h)
     body = [
-        (cx, 18),
-        (cx + 36, cy - 8),
-        (cx + 24, cy + 48),
-        (cx, cy + 70),
-        (cx - 24, cy + 48),
-        (cx - 36, cy - 8),
+        (cx, 14),
+        (cx + 40, cy - 10),
+        (cx + 26, cy + 52),
+        (cx, cy + 76),
+        (cx - 26, cy + 52),
+        (cx - 40, cy - 10),
     ]
-    d.polygon(body, fill=(120, 226, 255, 235))
-    d.polygon([(cx, 18), (cx + 36, cy - 8), (cx, cy + 6), (cx - 36, cy - 8)], fill=(230, 253, 255, 245))
-    d.polygon([(cx, cy + 6), (cx + 36, cy - 8), (cx + 24, cy + 48), (cx, cy + 70)], fill=(70, 176, 230, 230))
-    d.polygon([(cx, cy + 6), (cx - 14, cy + 20), (cx, cy + 70)], fill=(190, 246, 255, 180))
-    d.line([(cx, 22), (cx, cy + 64)], fill=(255, 255, 255, 160), width=2)
+    d.polygon(body, fill=(236, 228, 214, 238))
+    d.polygon([(cx, 14), (cx + 40, cy - 10), (cx, cy + 4), (cx - 40, cy - 10)], fill=(255, 252, 246, 250))
+    d.polygon([(cx, cy + 4), (cx + 40, cy - 10), (cx + 26, cy + 52), (cx, cy + 76)], fill=(186, 170, 148, 230))
+    d.polygon([(cx, cy + 4), (cx - 40, cy - 10), (cx - 26, cy + 52), (cx, cy + 76)], fill=(214, 204, 186, 220))
+    d.polygon([(cx, cy + 8), (cx - 12, cy + 28), (cx, cy + 70)], fill=(255, 250, 242, 170))
+    d.line([(cx, 20), (cx, cy + 68)], fill=(255, 252, 246, 180), width=2)
     img = Image.alpha_composite(halo, img)
-    return img.filter(ImageFilter.GaussianBlur(radius=0.35))
+    return img.filter(ImageFilter.GaussianBlur(radius=0.3))
 
 
 def make_mote() -> Image.Image:
