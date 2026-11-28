@@ -111,7 +111,6 @@ var pool: Array = []
 var ribbons: Array[Line2D] = []
 var groove_mats: Array[CanvasItemMaterial] = []
 var ribbon_glow_mat: CanvasItemMaterial
-var bomb_clear_mat: ShaderMaterial
 var motes: Array = []
 var next_corner_id := -1
 var act_now: Dictionary = {}
@@ -130,6 +129,7 @@ var spark_tex: Texture2D
 var glow_tex: Texture2D
 var gem_tex: Texture2D
 var bomb_tex: Texture2D
+var bomb_clear_tex: Texture2D
 var mote_tex: Texture2D
 var ring_tex: Texture2D
 var arch_tex: Array[Texture2D] = []
@@ -195,6 +195,7 @@ func _ready() -> void:
 	_load_textures()
 	_build_sky()
 	_build_world()
+	_warm_stone_shader()
 	_build_hud()
 	audio = AudioDirector.new()
 	add_child(audio)
@@ -677,9 +678,10 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	top.scale = Vector2(s, s)
 	base.modulate = Color(1, 1, 1, fade)
 	top.modulate = Color(1, 1, 1, fade * blend)
-	# A live hold quiets the white highlight. A cleared one is an ordinary stone again.
-	var line_live := p.line_id != 0 and p.i + (2 - p.line_at) >= model.next_index
-	base.material = view["stone_mat"] if line_live else null
+	# Any stone that carries a hold line loses the white reflection.
+	var line_mat: Material = view["stone_mat"] if p.line_id != 0 else null
+	if base.material != line_mat:
+		base.material = line_mat
 	var shadow: Sprite2D = view["shadow"]
 	shadow.scale = Vector2(s * 1.25, s * 0.62)
 	shadow.position = Vector2(0, 16.0 * cam_zoom)
@@ -763,14 +765,14 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 			bomb_fade = 1.0
 			if screen_y < limit + 54.0:
 				bomb_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+		var seal := bomb_clear_tex if bomb_done else bomb_tex
+		if bomb.texture != seal:
+			bomb.texture = seal
+		bomb.modulate = Color(1, 1, 1, bomb_fade)
 		if bomb_done:
-			bomb.material = bomb_clear_mat
-			bomb.modulate = Color(1, 1, 1, bomb_fade)
 			bomb_glow.scale = Vector2(1.75, 1.3) * cam_zoom * pulse
 			bomb_glow.modulate = Color(0.15, 1.0, 0.35, bomb_fade)
 		else:
-			bomb.material = null
-			bomb.modulate = Color(1, 1, 1, bomb_fade)
 			bomb_glow.modulate = Color(1.0, 0.16, 0.05, bomb_fade)
 
 
@@ -967,15 +969,15 @@ func _update_ribbons() -> void:
 		inlay.visible = true
 		if cleared:
 			groove.material = ribbon_glow_mat
-			groove.width = 28.0 * cam_zoom
+			groove.width = 40.0 * cam_zoom
 			groove.modulate = Color(0.2, 0.95, 0.42, 0.9 * fade)
-			inlay.width = 7.0 * cam_zoom
+			inlay.width = 12.0 * cam_zoom
 			inlay.modulate = Color(0.72, 1.0, 0.8, fade)
 		else:
 			groove.material = groove_mats[used >> 1]
-			groove.width = 18.0 * cam_zoom
+			groove.width = 28.0 * cam_zoom
 			groove.modulate = Color(0.42, 0.16, 0.12, fade)
-			inlay.width = 5.5 * cam_zoom
+			inlay.width = 9.0 * cam_zoom
 			inlay.modulate = Color(0.95, 0.22, 0.1, fade) if held else Color(0.72, 0.12, 0.07, fade)
 		used += 2
 	for j in range(used, ribbons.size()):
@@ -1403,10 +1405,9 @@ func _load_textures() -> void:
 	spark_tex = load("res://assets/sprites/spark.png")
 	glow_tex = load("res://assets/sprites/glow.png")
 	stone_shader = load("res://shaders/stone.gdshader")
-	bomb_clear_mat = ShaderMaterial.new()
-	bomb_clear_mat.shader = load("res://shaders/bomb_clear.gdshader")
 	gem_tex = load("res://assets/sprites/gem.png")
 	bomb_tex = load("res://assets/sprites/bomb.png")
+	bomb_clear_tex = load("res://assets/sprites/bomb_clear.png")
 	mote_tex = load("res://assets/sprites/mote.png")
 	ring_tex = load("res://assets/sprites/ring.png")
 	for name in ["night", "tide", "storm", "ember"]:
@@ -1424,6 +1425,22 @@ func _load_textures() -> void:
 	tracked.base_font = font_bold
 	tracked.set_spacing(TextServer.SPACING_GLYPH, 6)
 	font_title = tracked
+
+
+## Compile the hold-stone shader during the title, not the first time a line appears.
+func _warm_stone_shader() -> void:
+	var mark := Sprite2D.new()
+	mark.texture = tile_tex[0]
+	mark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var mat := ShaderMaterial.new()
+	mat.shader = stone_shader
+	mat.set_shader_parameter("quiet", 1.0)
+	mark.material = mat
+	mark.position = Vector2(12, 12)
+	mark.scale = Vector2(0.04, 0.04)
+	var layer := sky_rect.get_parent()
+	layer.add_child(mark)
+	layer.move_child(mark, 0)
 
 
 func _build_sky() -> void:

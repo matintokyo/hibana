@@ -258,6 +258,24 @@ def make_bomb() -> Image.Image:
     return img.filter(ImageFilter.GaussianBlur(radius=0.35))
 
 
+def make_bomb_cleared() -> Image.Image:
+    """The same seal, lit green, for a hop that has already been cleared."""
+    bomb = make_bomb()
+    px = bomb.load()
+    w, h = bomb.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            light = max(r, g, b) / 255.0
+            px[x, y] = (
+                int(0.22 * light * 255),
+                int(0.95 * light * 255),
+                int(0.40 * light * 255),
+                a,
+            )
+    return bomb
+
+
 def make_mote() -> Image.Image:
     w = h = 64
     px = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
@@ -796,6 +814,7 @@ def main() -> None:
     gem = make_gem()
     save(gem, "gem.png")
     save(make_bomb(), "bomb.png")
+    save(make_bomb_cleared(), "bomb_clear.png")
     save(make_mote(), "mote.png")
     ring = make_ring()
     save(ring, "ring.png")
