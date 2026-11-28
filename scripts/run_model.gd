@@ -13,7 +13,7 @@ const BASE_SPEED := 2.22
 ## Flat speed for each gate. The last entry is the cap.
 const GATE_SPEEDS: Array[float] = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15]
 ## How long each gate lasts, in seconds. Early gates are short. Later ones stretch.
-const GATE_HOLDS: Array[float] = [5.0, 7.0, 9.0, 12.0, 16.0, 21.0]
+const GATE_HOLDS: Array[float] = [10.0, 14.0, 18.0, 24.0, 32.0, 42.0]
 const PERFECT_DIST := 0.34
 const NEAR_DIST := 0.52
 const GEM_DIST := 0.40
@@ -149,7 +149,7 @@ func _hold(i: int) -> float:
 	if i < GATE_HOLDS.size():
 		return GATE_HOLDS[i]
 	var extra := i - GATE_HOLDS.size() + 1
-	return 26.0 + float(extra) * 5.0
+	return 52.0 + float(extra) * 10.0
 
 
 func _speed_for(i: int) -> float:
