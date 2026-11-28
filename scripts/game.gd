@@ -703,7 +703,7 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	if p.bomb and p.i >= model.next_index:
 		edge = Color("FF3B2A")
 	elif p.line_id != 0 and p.i >= model.next_index:
-		edge = Color("F6E7C2")
+		edge = Color("FF3B2A")
 	glow.modulate = Color(edge.r, edge.g, edge.b, glow_a)
 	var glow_scale := 0.62
 	if p.lantern:
@@ -928,16 +928,16 @@ func _update_ribbons() -> void:
 		if pts.size() < 2 or used + 1 >= ribbons.size():
 			continue
 		var held := model.line_hold == int(id)
-		var pulse := 0.78 + 0.22 * sin(time * 4.0 + float(id))
+		var pulse := 0.82 + 0.18 * sin(time * 4.2 + float(id))
 		var bloom := ribbons[used]
 		bloom.points = pts
-		bloom.width = (26.0 if held else 20.0) * cam_zoom * pulse
-		bloom.modulate = Color(1.0, 0.9, 0.62, 0.95 if held else 0.82)
+		bloom.width = (48.0 if held else 38.0) * cam_zoom * pulse
+		bloom.modulate = Color(1.0, 0.2, 0.05, 1.0 if held else 0.92)
 		bloom.visible = true
 		var core := ribbons[used + 1]
 		core.points = pts
-		core.width = (7.5 if held else 5.5) * cam_zoom
-		core.modulate = Color(1.0, 0.98, 0.92, 1.0)
+		core.width = (16.0 if held else 13.0) * cam_zoom
+		core.modulate = Color(1.0, 0.55, 0.28, 1.0)
 		core.visible = true
 		used += 2
 	for j in range(used, ribbons.size()):
@@ -1440,8 +1440,8 @@ func _build_world() -> void:
 	add_child(trail)
 	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))
 	add_child(trail_core)
-	for _i in 8:
-		var ribbon := _make_ribbon()
+	for i in 8:
+		var ribbon := _make_ribbon(i % 2 == 0)
 		add_child(ribbon)
 		ribbons.append(ribbon)
 	for _i in 4:
@@ -1537,7 +1537,7 @@ func _make_tile() -> Dictionary:
 	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb_glow": bomb_glow, "bomb": bomb}
 
 
-func _make_ribbon() -> Line2D:
+func _make_ribbon(additive: bool) -> Line2D:
 	var line := Line2D.new()
 	line.joint_mode = Line2D.LINE_JOINT_ROUND
 	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
@@ -1545,13 +1545,19 @@ func _make_ribbon() -> Line2D:
 	line.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	line.width = 7.0
 	line.visible = false
-	var mat := CanvasItemMaterial.new()
-	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	line.material = mat
+	if additive:
+		var mat := CanvasItemMaterial.new()
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		line.material = mat
 	var grad := Gradient.new()
-	grad.set_color(0, Color(1.0, 0.86, 0.55, 0.95))
-	grad.add_point(0.5, Color(1.0, 0.98, 0.9, 1.0))
-	grad.set_color(1, Color(1.0, 0.9, 0.62, 0.95))
+	if additive:
+		grad.set_color(0, Color(1.0, 0.05, 0.02, 0.75))
+		grad.add_point(0.5, Color(1.0, 0.16, 0.04, 1.0))
+		grad.set_color(1, Color(1.0, 0.05, 0.02, 0.75))
+	else:
+		grad.set_color(0, Color(0.72, 0.06, 0.03, 1.0))
+		grad.add_point(0.5, Color(1.0, 0.28, 0.08, 1.0))
+		grad.set_color(1, Color(0.72, 0.06, 0.03, 1.0))
 	line.gradient = grad
 	return line
 
