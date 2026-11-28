@@ -1,0 +1,9 @@
+.godot/
+*.translation
+export/
+tools/preview/
+tools/__pycache__/
+__pycache__/
+*.pyc
+*.tmp
+.DS_Store

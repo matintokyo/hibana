@@ -1,0 +1,48 @@
+# Hibana
+
+A one-tap arcade game. A spark races along a chain of stones over a night sea. Tap to veer at each bend. Miss, and it goes out.
+
+The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one. Your best score is kept on this machine.
+
+## Play
+
+Install [Godot 4.7](https://godotengine.org/) or newer, then from this folder:
+
+```
+godot --path .
+```
+
+Or open the project in the Godot editor and press F5.
+
+The window is portrait. Resize it if you want a larger view; the game fills the window.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Tap, click, or Space | Veer. On the title and the result screen, this starts the next run. |
+| Esc | Pause while you are running |
+| M, or the speaker | Mute |
+
+The first bend is marked **TAP** until you clear one. After that, the path itself is the tell: veer as you reach the corner stone.
+
+## Scoring
+
+- Every stone you cross is one point.
+- A veer through the middle of a bend is a **perfect**. Perfects in a row are shown under the score. Every fifth perfect in a row adds a **blaze** bonus.
+- Crystals on the stones are worth an extra point if your line is clean.
+- Every seventh bend is a lantern: a wider stone worth two extra points.
+
+The number at the top is the one to beat. It turns gold when you pass your best.
+
+## Art
+
+Sprites are generated, not drawn by hand:
+
+```
+python3 tools/generate_art.py
+```
+
+That needs [Pillow](https://python-pillow.org/). The PNGs in `assets/sprites/` are the ones the game loads.
+
+The wordmark uses [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`.

@@ -1,0 +1,1210 @@
+extends Node2D
+
+## Hibana. One tap veers the spark. Stay on the stones, outrun your best.
+
+const PIX_X := 64.0
+const PIX_Z := 40.0
+const CREAM := Color("F6F1E7")
+const GOLD := Color("F0D69C")
+const MUTED := Color("B7C0D0")
+const ROSE := Color("FFB089")
+const CYAN := Color("B8F4FF")
+
+const ACTS := [
+	{
+		"sky_top": Color("0B1224"),
+		"sky_bottom": Color("06070E"),
+		"moon": Color("F4EEE2"),
+		"glow": Color("7896D6"),
+		"edge": Color("F0D69C"),
+		"ridge_far": Color("243656"),
+		"ridge_near": Color("101624"),
+		"mist": Color("9AADD0"),
+	},
+	{
+		"sky_top": Color("071820"),
+		"sky_bottom": Color("050E12"),
+		"moon": Color("D9F6F0"),
+		"glow": Color("4EC8C0"),
+		"edge": Color("B8F0E4"),
+		"ridge_far": Color("12343A"),
+		"ridge_near": Color("081416"),
+		"mist": Color("8ED0C8"),
+	},
+	{
+		"sky_top": Color("140C22"),
+		"sky_bottom": Color("090610"),
+		"moon": Color("F0E2FF"),
+		"glow": Color("A878DC"),
+		"edge": Color("E4C8FF"),
+		"ridge_far": Color("2A1844"),
+		"ridge_near": Color("120818"),
+		"mist": Color("C0A8E0"),
+	},
+	{
+		"sky_top": Color("1C0C0E"),
+		"sky_bottom": Color("0C0708"),
+		"moon": Color("FFE2CC"),
+		"glow": Color("FF7840"),
+		"edge": Color("FFC090"),
+		"ridge_far": Color("3A1814"),
+		"ridge_near": Color("160A0A"),
+		"mist": Color("E0A090"),
+	},
+]
+
+enum Phase { TITLE, PLAY, DYING, OVER, PAUSED }
+
+var state := Phase.TITLE
+var model: RunModel
+var audio: AudioDirector
+
+var time := 0.0
+var cam_x := 0.0
+var cam_z := 0.0
+var cam_zoom := 1.0
+var anchor_y := 0.72
+var trauma := 0.0
+var shake := Vector2.ZERO
+var flash_a := 0.0
+var dim_a := 0.0
+var score_punch := 1.0
+var spark_stretch := 0.0
+var spark_draw := Vector2.ZERO
+var spark_vel := Vector2.ZERO
+var dying_t := 0.0
+var flip_lock := 0.0
+var tap_frame := -1
+
+var best := 0
+var sound_on := true
+var taught := false
+var runs := 0
+var final_score := 0
+var final_reason := ""
+var final_perfects := 0
+var final_gems := 0
+var showed_new := false
+
+var ignite := {}
+var trail_world: Array[Vector2] = []
+var trail_clock := 0.0
+var bits: Array = []
+var waves: Array = []
+var pool: Array = []
+var motes: Array = []
+var next_corner_id := -1
+
+var shot := false
+var shot_frame := 0
+var shot_dir := "/tmp/hibana-shots"
+var _aim: RunModel.Platform = null
+
+var font_bold: Font
+var font_med: Font
+var font_title: Font
+var tile_tex: Array[Texture2D] = []
+var spark_tex: Texture2D
+var glow_tex: Texture2D
+var gem_tex: Texture2D
+var mote_tex: Texture2D
+var ring_tex: Texture2D
+var shadow_tex: Texture2D
+var ridge_far_tex: Texture2D
+var ridge_near_tex: Texture2D
+var mist_tex: Texture2D
+var grain_tex: Texture2D
+var kanji_tex: Texture2D
+var speaker_on: Texture2D
+var speaker_off: Texture2D
+
+var sky_rect: ColorRect
+var sky_mat: ShaderMaterial
+var far_ridges: Array[Sprite2D] = []
+var near_ridges: Array[Sprite2D] = []
+var mist: Sprite2D
+var tiles_root: Node2D
+var trail: Line2D
+var trail_core: Line2D
+var spark: Sprite2D
+var halo: Sprite2D
+var coach_ring: Sprite2D
+var bit_sprites: Array[Sprite2D] = []
+var wave_sprites: Array[Sprite2D] = []
+
+var hud: Control
+var flash: ColorRect
+var dimmer: ColorRect
+var title_label: Label
+var kanji: TextureRect
+var title_hint: Label
+var title_best: Label
+var hud_score: Label
+var hud_best: Label
+var hud_combo: Label
+var coach_label: Label
+var over_reason: Label
+var over_new: Label
+var over_score: Label
+var over_best: Label
+var over_meta: Label
+var over_hint: Label
+var pause_label: Label
+var pause_hint: Label
+var sound_button: TextureButton
+var floaters: Array = []
+var floater_labels: Array[Label] = []
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--shot":
+			shot = true
+	var env_dir := OS.get_environment("HIBANA_SHOT_DIR")
+	if env_dir != "":
+		shot_dir = env_dir
+	_load_textures()
+	_build_sky()
+	_build_world()
+	_build_hud()
+	audio = AudioDirector.new()
+	add_child(audio)
+	_load_save()
+	audio.enabled = sound_on
+	_apply_sound_icon()
+	model = RunModel.new()
+	model.setup(1)
+	_snap_camera()
+
+
+func _process(dt: float) -> void:
+	dt = minf(dt, 0.034)
+	time += dt
+	flip_lock = maxf(0.0, flip_lock - dt)
+	_update_anchor(dt)
+	_update_shake(dt)
+	if shot and state == Phase.PLAY:
+		_assist(dt)
+	if state == Phase.PLAY:
+		var events := model.step(dt)
+		_consume(events)
+		_trace(dt)
+	elif state == Phase.DYING:
+		_advance_death(dt)
+	if state != Phase.DYING:
+		_follow_camera(dt)
+	_apply_act()
+	_update_backdrop()
+	_update_tiles()
+	_update_spark(dt)
+	_update_trail()
+	_update_fx(dt)
+	_update_floaters(dt)
+	_update_hud(dt)
+	_sync_audio()
+	if shot:
+		_shot_tick()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key := event as InputEventKey
+		if key.keycode == KEY_ESCAPE:
+			if state == Phase.PLAY:
+				state = Phase.PAUSED
+			elif state == Phase.PAUSED:
+				state = Phase.PLAY
+			return
+		if key.keycode == KEY_M:
+			_on_sound_pressed()
+			return
+	if not _is_tap(event):
+		return
+	if tap_frame == Engine.get_process_frames():
+		get_viewport().set_input_as_handled()
+		return
+	tap_frame = Engine.get_process_frames()
+	get_viewport().set_input_as_handled()
+	_on_tap()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and state == Phase.PLAY:
+		state = Phase.PAUSED
+
+
+func _is_tap(event: InputEvent) -> bool:
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		return mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT
+	if event is InputEventScreenTouch:
+		return (event as InputEventScreenTouch).pressed
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if not key.pressed or key.echo:
+			return false
+		return key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_UP or key.keycode == KEY_W
+	return false
+
+
+func _on_tap() -> void:
+	match state:
+		Phase.TITLE, Phase.OVER:
+			_start_run()
+		Phase.PAUSED:
+			state = Phase.PLAY
+		Phase.PLAY:
+			_try_flip()
+		Phase.DYING:
+			pass
+
+
+func _on_sound_pressed() -> void:
+	sound_on = not sound_on
+	audio.enabled = sound_on
+	_apply_sound_icon()
+	_write_save()
+
+
+func _start_run() -> void:
+	state = Phase.PLAY
+	runs += 1
+	flash_a = maxf(flash_a, 0.12)
+	audio.tap()
+	_write_save()
+
+
+func _try_flip() -> void:
+	if flip_lock > 0.0:
+		return
+	flip_lock = 0.055
+	model.flip()
+	audio.tap()
+	spark_stretch = 0.1
+
+
+func _consume(events: Array) -> void:
+	for event in events:
+		var kind: String = event["type"]
+		match kind:
+			"land":
+				audio.land(model.combo)
+				ignite[event["index"]] = 1.0
+				spark_stretch = maxf(spark_stretch, 0.12)
+				score_punch = maxf(score_punch, 1.06)
+				if bool(event["corner"]) and not taught:
+					taught = true
+					_write_save()
+			"perfect":
+				audio.perfect(int(event["combo"]))
+				score_punch = maxf(score_punch, 1.18)
+				trauma = maxf(trauma, 0.16)
+				flash_a = maxf(flash_a, 0.06)
+				_floater("PERFECT", _project(event["x"], event["z"]) + Vector2(0, -34), GOLD, 26)
+				_burst(_project(event["x"], event["z"]), 8, GOLD, 110.0)
+				_wave(_project(event["x"], event["z"]), GOLD)
+			"near":
+				trauma = maxf(trauma, 0.34)
+				_floater("CLOSE", _project(event["x"], event["z"]) + Vector2(0, -28), ROSE, 22)
+			"gem":
+				audio.gem()
+				score_punch = maxf(score_punch, 1.1)
+				_floater("GEM", _project(model.px, model.pz) + Vector2(0, -46), CYAN, 22)
+				_burst(spark.position, 6, CYAN, 80.0)
+			"lantern":
+				audio.lantern()
+				score_punch = maxf(score_punch, 1.14)
+				_floater("+2", _project(event["x"], event["z"]) + Vector2(0, -18), GOLD, 24)
+			"blaze":
+				audio.blaze()
+				score_punch = maxf(score_punch, 1.26)
+				flash_a = maxf(flash_a, 0.18)
+				trauma = maxf(trauma, 0.26)
+				_floater("BLAZE", _project(event["x"], event["z"]) + Vector2(0, -54), Color("FFE1B0"), 32)
+			"die":
+				_begin_death()
+
+
+func _begin_death() -> void:
+	if state == Phase.DYING or state == Phase.OVER:
+		return
+	state = Phase.DYING
+	dying_t = 0.0
+	final_score = model.score
+	final_reason = model.death_reason
+	final_perfects = model.perfects
+	final_gems = model.gems
+	spark_draw = spark.position
+	var dir := Vector2(model.lat * PIX_X, -PIX_Z).normalized()
+	spark_vel = dir * 80.0
+	trauma = 0.92
+	flash_a = 0.62
+	audio.mood = "die"
+	audio.die()
+	_burst(spark.position, 26, Color("FFB060"), 220.0)
+	_burst(spark.position, 10, CREAM, 90.0)
+
+
+func _advance_death(dt: float) -> void:
+	dying_t += dt
+	if dying_t > 0.06:
+		spark_vel.y += 980.0 * dt
+		spark_draw += spark_vel * dt
+	if dying_t >= 0.70:
+		_reveal()
+
+
+func _reveal() -> void:
+	showed_new = final_score > best and final_score > 0
+	if final_score > best:
+		best = final_score
+	_write_save()
+	if showed_new:
+		audio.fanfare()
+	model.setup(_fresh_seed())
+	_clear_trail()
+	ignite.clear()
+	_aim = null
+	anchor_y = 0.46
+	_snap_camera()
+	state = Phase.OVER
+	flash_a = maxf(flash_a, 0.22)
+
+
+func _assist(dt: float) -> void:
+	if _aim == null or model.lat * _aim.exit > 0.0:
+		_aim = model.next_corner(model.pz - 0.25)
+	if _aim == null or model.lat * _aim.exit > 0.0:
+		return
+	var target := _aim.z
+	if model.pz < target and model.pz + model.speed * maxf(dt, 0.012) >= target:
+		model.flip()
+
+
+func _shot_tick() -> void:
+	shot_frame += 1
+	if shot_frame == 24:
+		_grab("title")
+		_on_tap()
+	elif shot_frame == 360:
+		_grab("play")
+	elif shot_frame == 364 and state == Phase.PLAY:
+		model.death_reason = "late"
+		_begin_death()
+	elif shot_frame == 620:
+		_grab("over")
+		get_tree().quit()
+
+
+func _grab(which: String) -> void:
+	var image := get_viewport().get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute(shot_dir)
+	var path := "%s/shot_%s.png" % [shot_dir, which]
+	var err := image.save_png(path)
+	print("shot ", path, " err=", err, " size=", image.get_size())
+
+
+func _update_shake(dt: float) -> void:
+	trauma = maxf(0.0, trauma - dt * 1.65)
+	var mag := trauma * trauma * 18.0
+	shake = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * mag
+
+
+func _update_anchor(dt: float) -> void:
+	if state == Phase.DYING:
+		return
+	var target := 0.62
+	if state == Phase.TITLE:
+		target = 0.74
+	elif state == Phase.OVER:
+		target = 0.46
+	anchor_y = lerpf(anchor_y, target, 1.0 - exp(-5.0 * dt))
+
+
+func _follow_camera(dt: float) -> void:
+	var kx := 1.0 - exp(-9.0 * dt)
+	var kz := 1.0 - exp(-7.5 * dt)
+	cam_x = lerpf(cam_x, model.px, kx)
+	cam_z = lerpf(cam_z, model.pz + 0.25, kz)
+	cam_zoom = lerpf(cam_zoom, _desired_zoom(), 1.0 - exp(-4.5 * dt))
+
+
+func _snap_camera() -> void:
+	cam_x = model.px
+	cam_z = model.pz + 0.25
+	cam_zoom = _desired_zoom()
+
+
+func _desired_zoom() -> float:
+	var vp := get_viewport_rect().size
+	var half := vp.x * 0.5 - 34.0
+	var max_dx := 1.2
+	var last := mini(model.platforms.size() - 1, model.next_index + 7)
+	for i in range(maxi(0, model.next_index - 1), last + 1):
+		var p: RunModel.Platform = model.platforms[i]
+		max_dx = maxf(max_dx, absf(p.x - model.px))
+	var need := max_dx * PIX_X + PIX_X * 1.35
+	return clampf(half / maxf(need, 1.0), 0.64, 1.05)
+
+
+func _project(x: float, z: float) -> Vector2:
+	var vp := get_viewport_rect().size
+	var anchor := Vector2(vp.x * 0.5, vp.y * anchor_y)
+	return Vector2(
+		(x - cam_x) * PIX_X * cam_zoom + anchor.x + shake.x,
+		-(z - cam_z) * PIX_Z * cam_zoom + anchor.y + shake.y
+	)
+
+
+func _sky_cutoff() -> float:
+	if state == Phase.TITLE:
+		return 0.30
+	if state == Phase.PLAY or state == Phase.PAUSED or state == Phase.DYING:
+		return 0.15
+	return 0.04
+
+
+func _heat() -> float:
+	return clampf(float(model.cleared) / 36.0, 0.0, 3.0)
+
+
+func _act() -> Dictionary:
+	var heat := _heat()
+	var i := mini(int(floor(heat)), ACTS.size() - 2)
+	var f := heat - float(i)
+	if heat >= float(ACTS.size() - 1):
+		return ACTS.back()
+	return _lerp_act(ACTS[i], ACTS[i + 1], f)
+
+
+func _lerp_act(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
+	var out := {}
+	for key in a.keys():
+		out[key] = (a[key] as Color).lerp(b[key], t)
+	return out
+
+
+func _apply_act() -> void:
+	var act := _act()
+	sky_mat.set_shader_parameter("sky_top", act["sky_top"])
+	sky_mat.set_shader_parameter("sky_bottom", act["sky_bottom"])
+	sky_mat.set_shader_parameter("moon_color", act["moon"])
+	sky_mat.set_shader_parameter("glow_color", act["glow"])
+	var drift := 0.86 + sin(time * 0.05) * 0.008
+	sky_mat.set_shader_parameter("moon_center", Vector2(drift, 0.072))
+	sky_mat.set_shader_parameter("moon_radius", 0.019)
+	sky_mat.set_shader_parameter("grain_amt", 0.012)
+
+
+func _update_backdrop() -> void:
+	var vp := get_viewport_rect().size
+	var act := _act()
+	sky_rect.size = vp
+	_place_ridges(far_ridges, ridge_far_tex, vp.y * 0.50, 16.0, act["ridge_far"], vp.y * 0.24)
+	_place_ridges(near_ridges, ridge_near_tex, vp.y * 0.60, 30.0, act["ridge_near"], vp.y * 0.28)
+	mist.position = Vector2(vp.x * 0.5 + sin(time * 0.15) * 12.0, vp.y * 0.73)
+	var mw := vp.x / maxf(1.0, mist_tex.get_width()) * 1.35
+	mist.scale = Vector2(mw, 0.62)
+	var mist_c: Color = act["mist"]
+	mist.modulate = Color(mist_c.r, mist_c.g, mist_c.b, 0.16)
+	for mote in motes:
+		var x := float(mote["x"]) + float(mote["sp"]) * get_process_delta_time()
+		if x > 1.0:
+			x -= 1.0
+		mote["x"] = x
+		var sprite: Sprite2D = mote["sprite"]
+		var y := float(mote["y"]) + sin(time * 0.6 + float(mote["ph"])) * 0.008
+		sprite.position = Vector2(x * vp.x, y * vp.y)
+		sprite.scale = Vector2.ONE * float(mote["sc"])
+		var tw := 0.65 + 0.35 * sin(time * 1.4 + float(mote["ph"]))
+		sprite.modulate = Color(1.0, 0.93, 0.84, float(mote["a"]) * tw)
+
+
+func _place_ridges(sprites: Array[Sprite2D], tex: Texture2D, y: float, parallax: float, tint: Color, height: float) -> void:
+	var scale_y := height / maxf(1.0, tex.get_height())
+	var width := tex.get_width() * scale_y
+	var span := width - 8.0
+	var scroll := fmod(cam_x * parallax, span)
+	if scroll < 0.0:
+		scroll += span
+	for i in sprites.size():
+		var sprite := sprites[i]
+		sprite.scale = Vector2(scale_y, scale_y)
+		sprite.modulate = tint
+		sprite.position = Vector2(-scroll + span * float(i) - 24.0, y)
+
+
+func _update_tiles() -> void:
+	var act := _act()
+	var heat := _heat()
+	var base_i := mini(int(floor(heat)), tile_tex.size() - 2)
+	var blend := heat - float(base_i)
+	if heat >= float(tile_tex.size() - 1):
+		base_i = tile_tex.size() - 2
+		blend = 1.0
+	var corner := model.next_corner(model.pz - 0.05)
+	next_corner_id = corner.i if corner != null else -1
+	var first := maxi(0, model.next_index - 5)
+	var last := mini(model.platforms.size() - 1, model.next_index + 13)
+	var slot := 0
+	for i in range(first, last + 1):
+		if slot >= pool.size():
+			break
+		_bind_tile(pool[slot], model.platforms[i], act, base_i, blend)
+		slot += 1
+	for j in range(slot, pool.size()):
+		(pool[j]["root"] as Node2D).visible = false
+	var stale: Array = []
+	for key in ignite.keys():
+		ignite[key] = maxf(0.0, float(ignite[key]) - get_process_delta_time() * 2.6)
+		if float(ignite[key]) <= 0.0:
+			stale.append(key)
+	for key in stale:
+		ignite.erase(key)
+
+
+func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i: int, blend: float) -> void:
+	var root: Node2D = view["root"]
+	root.visible = true
+	root.position = _project(p.x, p.z)
+	var ahead := p.z - model.pz
+	var fade := 1.0
+	if ahead > 7.2:
+		fade = clampf(1.0 - (ahead - 7.2) / 3.4, 0.0, 1.0)
+	elif ahead < -1.5:
+		fade = clampf((ahead + 3.1) / 1.6, 0.0, 1.0)
+	var screen_y := root.position.y
+	var limit := get_viewport_rect().size.y * _sky_cutoff()
+	if screen_y < limit + 54.0:
+		fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+	var pop := 1.0 + 0.075 * float(ignite.get(p.i, 0.0))
+	var s := 0.25 * p.r * cam_zoom * pop
+	var base: Sprite2D = view["base"]
+	var top: Sprite2D = view["top"]
+	base.texture = tile_tex[base_i]
+	top.texture = tile_tex[base_i + 1]
+	base.scale = Vector2(s, s)
+	top.scale = Vector2(s, s)
+	base.modulate = Color(1, 1, 1, fade)
+	top.modulate = Color(1, 1, 1, fade * blend)
+	var shadow: Sprite2D = view["shadow"]
+	shadow.scale = Vector2(s * 1.25, s * 0.62)
+	shadow.position = Vector2(0, 16.0 * cam_zoom)
+	shadow.modulate = Color(0, 0, 0, 0.40 * fade)
+	var glow: Sprite2D = view["glow"]
+	var telegraph := 0.0
+	if p.i == next_corner_id:
+		telegraph = 0.42 + 0.38 * (0.5 + 0.5 * sin(time * 5.0))
+	elif p.corner and p.i > model.next_index and p.i < model.next_index + 8:
+		telegraph = 0.16
+	if p.lantern:
+		telegraph = maxf(telegraph, 0.55 + 0.25 * sin(time * 3.2))
+	var hot := float(ignite.get(p.i, 0.0))
+	var glow_a := clampf(telegraph + hot * 0.85, 0.0, 1.0) * fade
+	glow.visible = glow_a > 0.04
+	var edge: Color = act["edge"]
+	if p.lantern:
+		edge = Color("FFD0A4")
+	glow.modulate = Color(edge.r, edge.g, edge.b, glow_a)
+	var gs := (0.85 if p.lantern else 0.62) * cam_zoom * (1.0 + hot * 0.25)
+	glow.scale = Vector2(gs, gs * 0.72)
+	glow.position = Vector2(0, -2.0)
+	var gem: Sprite2D = view["gem"]
+	var show_gem := p.gem and p.i >= model.next_index
+	gem.visible = show_gem
+	if show_gem:
+		var gscl := 0.20 * cam_zoom
+		gem.scale = Vector2(gscl, gscl)
+		gem.position = Vector2(0, -20.0 * cam_zoom + sin(time * 2.6 + float(p.i)) * 2.4)
+		gem.rotation = sin(time * 0.7 + float(p.i)) * 0.16
+		gem.modulate = Color(1, 1, 1, fade)
+
+
+func _update_spark(dt: float) -> void:
+	spark_stretch = lerpf(spark_stretch, 0.0, 1.0 - exp(-9.0 * dt))
+	if state == Phase.DYING:
+		var fade := clampf(1.0 - maxf(0.0, dying_t - 0.08) / 0.55, 0.0, 1.0)
+		var sc := 0.27 * cam_zoom * fade
+		spark.scale = Vector2(sc * (1.0 + spark_stretch), sc)
+		spark.rotation += dt * 7.0
+		spark.modulate.a = fade
+		halo.modulate = Color(1.0, 0.48, 0.18, 0.55 * fade)
+	else:
+		var bob := sin(time * 5.0) * 3.0 * cam_zoom
+		spark_draw = _project(model.px, model.pz) + Vector2(0, -14.0 * cam_zoom + bob)
+		var sc := 0.27 * cam_zoom
+		spark.scale = Vector2(sc * (1.0 + spark_stretch), sc * (1.0 - spark_stretch * 0.65))
+		spark.rotation = lerpf(spark.rotation, sin(time * 1.4) * 0.08, 1.0 - exp(-6.0 * dt))
+		spark.modulate.a = 1.0
+		halo.modulate = Color(1.0, 0.52, 0.2, 0.72)
+	spark.position = spark_draw
+	halo.position = spark_draw + Vector2(0, 2.0)
+	var hs := 0.62 * cam_zoom * (1.0 + spark_stretch)
+	halo.scale = Vector2(hs, hs)
+	var show_coach := (not taught) and state != Phase.DYING and state != Phase.PAUSED
+	var first: RunModel.Platform = null
+	for p in model.platforms:
+		if (p as RunModel.Platform).corner:
+			first = p
+			break
+	show_coach = show_coach and first != null and first.i >= model.next_index
+	coach_ring.visible = show_coach
+	coach_label.visible = show_coach
+	if show_coach:
+		var pos := _project(first.x, first.z)
+		var pulse := 0.5 + 0.5 * sin(time * 4.4)
+		coach_ring.position = pos
+		coach_ring.scale = Vector2.ONE * cam_zoom * (0.34 + pulse * 0.04)
+		coach_ring.modulate = Color(1.0, 0.9, 0.7, 0.28 + pulse * 0.35)
+		coach_label.position = pos + Vector2(-46, -92.0 * cam_zoom)
+		coach_label.modulate.a = 0.45 + pulse * 0.55
+
+
+func _trace(dt: float) -> void:
+	trail_clock += dt
+	if trail_world.is_empty() or trail_clock >= 0.012:
+		trail_clock = 0.0
+		trail_world.append(Vector2(model.px, model.pz))
+		if trail_world.size() > 20:
+			trail_world.pop_front()
+
+
+func _clear_trail() -> void:
+	trail_world.clear()
+	trail.clear_points()
+	trail_core.clear_points()
+
+
+func _update_trail() -> void:
+	if state == Phase.PLAY:
+		trail.modulate.a = 1.0
+		trail_core.modulate.a = 1.0
+	else:
+		var fade := trail.modulate.a
+		fade = move_toward(fade, 0.0, get_process_delta_time() * 1.6)
+		trail.modulate.a = fade
+		trail_core.modulate.a = fade
+	var pts := PackedVector2Array()
+	for point in trail_world:
+		pts.append(_project(point.x, point.y))
+	if state != Phase.DYING:
+		pts.append(spark.position)
+	trail.points = pts
+	trail_core.points = pts
+	trail.width = 16.0 * cam_zoom
+	trail_core.width = 3.4 * cam_zoom
+
+
+func _update_fx(dt: float) -> void:
+	var kept: Array = []
+	var used := 0
+	for bit in bits:
+		var life := float(bit["life"]) - dt
+		var vel: Vector2 = bit["v"]
+		vel.y += float(bit["g"]) * dt
+		var pos: Vector2 = bit["p"] + vel * dt
+		bit["v"] = vel
+		bit["p"] = pos
+		bit["life"] = life
+		if life > 0.0 and used < bit_sprites.size():
+			var sprite := bit_sprites[used]
+			sprite.visible = true
+			sprite.position = pos
+			var u := life / float(bit["max"])
+			sprite.scale = Vector2.ONE * float(bit["s"]) * u
+			var c: Color = bit["c"]
+			sprite.modulate = Color(c.r, c.g, c.b, u)
+			used += 1
+			kept.append(bit)
+	for i in range(used, bit_sprites.size()):
+		bit_sprites[i].visible = false
+	bits = kept
+	var wkept: Array = []
+	var wu := 0
+	for wave in waves:
+		var life := float(wave["life"]) - dt
+		wave["life"] = life
+		if life > 0.0 and wu < wave_sprites.size():
+			var sprite := wave_sprites[wu]
+			sprite.visible = true
+			sprite.position = wave["pos"]
+			var u := 1.0 - life / float(wave["max"])
+			sprite.scale = Vector2.ONE * lerpf(0.18, 1.15, u) * cam_zoom
+			var c: Color = wave["c"]
+			sprite.modulate = Color(c.r, c.g, c.b, life / float(wave["max"]))
+			wu += 1
+			wkept.append(wave)
+	for i in range(wu, wave_sprites.size()):
+		wave_sprites[i].visible = false
+	waves = wkept
+
+
+func _burst(pos: Vector2, count: int, color: Color, speed: float) -> void:
+	for _i in count:
+		var ang := randf() * TAU
+		var sp := randf_range(speed * 0.25, speed)
+		bits.append({
+			"p": pos,
+			"v": Vector2(cos(ang), sin(ang)) * sp,
+			"life": randf_range(0.28, 0.62),
+			"max": 0.62,
+			"s": randf_range(0.12, 0.34),
+			"c": color,
+			"g": randf_range(20.0, 260.0),
+		})
+
+
+func _wave(pos: Vector2, color: Color) -> void:
+	waves.append({"pos": pos, "life": 0.36, "max": 0.36, "c": color})
+
+
+func _floater(text: String, pos: Vector2, color: Color, size: int) -> void:
+	floaters.append({
+		"text": text,
+		"pos": pos,
+		"life": 0.72,
+		"max": 0.72,
+		"color": color,
+		"size": size,
+	})
+
+
+func _update_floaters(dt: float) -> void:
+	var kept: Array = []
+	for item in floaters:
+		var life := float(item["life"]) - dt
+		var pos: Vector2 = item["pos"]
+		pos.y -= 42.0 * dt
+		item["pos"] = pos
+		item["life"] = life
+		if life > 0.0:
+			kept.append(item)
+	floaters = kept
+	for i in floater_labels.size():
+		var label := floater_labels[i]
+		if i >= floaters.size():
+			label.visible = false
+			continue
+		var item: Dictionary = floaters[i]
+		label.visible = true
+		label.text = item["text"]
+		label.position = item["pos"] - Vector2(80, 16)
+		label.size = Vector2(160, 36)
+		var c: Color = item["color"]
+		var a := clampf(float(item["life"]) / float(item["max"]), 0.0, 1.0)
+		label.label_settings.font_color = Color(c.r, c.g, c.b, 1.0)
+		label.label_settings.font_size = int(item["size"])
+		label.modulate.a = a
+
+
+func _update_hud(dt: float) -> void:
+	var vp := get_viewport_rect().size
+	var top := _safe_top()
+	var bottom := _safe_bottom()
+	score_punch = lerpf(score_punch, 1.0, 1.0 - exp(-12.0 * dt))
+	title_label.visible = state == Phase.TITLE
+	kanji.visible = state == Phase.TITLE
+	title_hint.visible = state == Phase.TITLE
+	title_best.visible = state == Phase.TITLE and best > 0
+	var playing := state == Phase.PLAY or state == Phase.DYING or state == Phase.PAUSED
+	hud_score.visible = playing
+	hud_best.visible = playing and best > 0
+	hud_combo.visible = playing and model.combo >= 2
+	var over := state == Phase.OVER
+	over_reason.visible = over
+	over_new.visible = over and showed_new
+	over_score.visible = over
+	over_best.visible = over and best > 0 and not showed_new
+	over_meta.visible = over and over_meta.text != ""
+	over_hint.visible = over
+	pause_label.visible = state == Phase.PAUSED
+	pause_hint.visible = state == Phase.PAUSED
+	var dim_target := 0.0
+	if state == Phase.OVER:
+		dim_target = 0.38
+	elif state == Phase.PAUSED:
+		dim_target = 0.28
+	dim_a = lerpf(dim_a, dim_target, 1.0 - exp(-8.0 * dt))
+	dimmer.color = Color(0, 0, 0, dim_a)
+	dimmer.size = vp
+	flash.color = Color(1.0, 0.96, 0.92, flash_a)
+	flash.size = vp
+	flash_a = maxf(0.0, flash_a - dt * 2.4)
+	_place(title_label, 0.0, vp.y * 0.09, vp.x, 84.0)
+	kanji.position = Vector2((vp.x - 132.0) * 0.5, vp.y * 0.09 + 78.0)
+	kanji.size = Vector2(132, 64)
+	title_hint.modulate.a = 0.55 + 0.45 * (0.5 + 0.5 * sin(time * 2.4))
+	_place(title_hint, 0.0, vp.y - bottom - 78.0, vp.x, 36.0)
+	title_best.text = "BEST  %d" % best
+	_place(title_best, 0.0, vp.y - bottom - 118.0, vp.x, 28.0)
+	_place(hud_score, 0.0, top + 6.0, vp.x, 96.0)
+	hud_score.text = str(model.score if state != Phase.OVER else final_score)
+	if state == Phase.DYING:
+		hud_score.text = str(final_score)
+	hud_score.pivot_offset = hud_score.size * 0.5
+	hud_score.scale = Vector2.ONE * score_punch
+	var ahead := best > 0 and model.score > best and state == Phase.PLAY
+	hud_score.label_settings.font_color = GOLD if ahead else CREAM
+	hud_best.text = "BEST  %d" % best
+	_place(hud_best, 0.0, top + 96.0, vp.x, 28.0)
+	hud_combo.text = "×%d" % model.combo
+	_place(hud_combo, 0.0, top + (124.0 if best > 0 else 98.0), vp.x, 30.0)
+	var y := vp.y * 0.60
+	over_reason.text = _reason_copy(final_reason)
+	_place(over_reason, 0.0, y, vp.x, 32.0)
+	y += 30.0
+	over_new.text = "NEW BEST"
+	_place(over_new, 0.0, y, vp.x, 28.0)
+	if showed_new:
+		y += 28.0
+	over_score.text = str(final_score)
+	_place(over_score, 0.0, y, vp.x, 110.0)
+	y += 108.0
+	over_best.text = "BEST  %d" % best
+	_place(over_best, 0.0, y, vp.x, 28.0)
+	if over_best.visible:
+		y += 30.0
+	over_meta.text = _meta_line()
+	_place(over_meta, 0.0, y, vp.x, 28.0)
+	over_hint.modulate.a = 0.5 + 0.5 * (0.5 + 0.5 * sin(time * 2.6))
+	_place(over_hint, 0.0, vp.y - bottom - 72.0, vp.x, 36.0)
+	_place(pause_label, 0.0, vp.y * 0.40, vp.x, 60.0)
+	_place(pause_hint, 0.0, vp.y * 0.40 + 58.0, vp.x, 32.0)
+	sound_button.position = Vector2(vp.x - _safe_right() - 56.0, top)
+	sound_button.size = Vector2(46, 46)
+
+
+func _meta_line() -> String:
+	var parts: PackedStringArray = []
+	if final_perfects > 0:
+		parts.append("%d perfect" % final_perfects)
+	if final_gems > 0:
+		parts.append("%d gem%s" % [final_gems, "s" if final_gems != 1 else ""])
+	return "  ·  ".join(parts)
+
+
+func _reason_copy(reason: String) -> String:
+	match reason:
+		"early":
+			return "Too soon"
+		"late":
+			return "Too late"
+		_:
+			return "Off the edge"
+
+
+func _place(label: Label, x: float, y: float, w: float, h: float) -> void:
+	label.position = Vector2(x, y)
+	label.size = Vector2(w, h)
+
+
+func _sync_audio() -> void:
+	match state:
+		Phase.PLAY:
+			audio.mood = "play"
+			audio.intensity = clampf(model.speed / RunModel.MAX_SPEED, 0.0, 1.0)
+		Phase.DYING:
+			audio.mood = "die"
+			audio.intensity = 0.2
+		Phase.PAUSED:
+			audio.mood = "pause"
+			audio.intensity = 0.0
+		_:
+			audio.mood = "title"
+			audio.intensity = 0.05
+
+
+func _safe_top() -> float:
+	return _inset(true)
+
+
+func _safe_bottom() -> float:
+	return _inset(false)
+
+
+func _safe_right() -> float:
+	var vp := get_viewport_rect().size
+	var win := Vector2(DisplayServer.window_get_size())
+	var screen := DisplayServer.get_display_safe_area()
+	if win.x <= 1.0:
+		return 18.0
+	var cut := win.x - float(screen.position.x + screen.size.x)
+	return maxf(16.0, cut * (vp.x / win.x))
+
+
+func _inset(top: bool) -> float:
+	var vp := get_viewport_rect().size
+	var win := Vector2(DisplayServer.window_get_size())
+	var screen := DisplayServer.get_display_safe_area()
+	if win.y <= 1.0:
+		return 26.0
+	var cut := float(screen.position.y) if top else float(win.y - (screen.position.y + screen.size.y))
+	return maxf(22.0, cut * (vp.y / win.y))
+
+
+func _load_save() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://hibana.cfg") != OK:
+		return
+	best = int(cfg.get_value("save", "best", 0))
+	sound_on = bool(cfg.get_value("save", "sound", true))
+	taught = bool(cfg.get_value("save", "taught", false))
+	runs = int(cfg.get_value("save", "runs", 0))
+
+
+func _write_save() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("save", "best", best)
+	cfg.set_value("save", "sound", sound_on)
+	cfg.set_value("save", "taught", taught)
+	cfg.set_value("save", "runs", runs)
+	cfg.save("user://hibana.cfg")
+
+
+func _fresh_seed() -> int:
+	return int(Time.get_ticks_usec() & 0x7fffffff) | 1
+
+
+func _apply_sound_icon() -> void:
+	sound_button.texture_normal = speaker_on if sound_on else speaker_off
+
+
+func _load_textures() -> void:
+	for name in ["night", "tide", "storm", "ember"]:
+		tile_tex.append(load("res://assets/sprites/tile_%s.png" % name))
+	spark_tex = load("res://assets/sprites/spark.png")
+	glow_tex = load("res://assets/sprites/glow.png")
+	gem_tex = load("res://assets/sprites/gem.png")
+	mote_tex = load("res://assets/sprites/mote.png")
+	ring_tex = load("res://assets/sprites/ring.png")
+	shadow_tex = load("res://assets/sprites/shadow.png")
+	ridge_far_tex = load("res://assets/sprites/ridge_far.png")
+	ridge_near_tex = load("res://assets/sprites/ridge_near.png")
+	mist_tex = load("res://assets/sprites/mist.png")
+	grain_tex = load("res://assets/sprites/grain.png")
+	kanji_tex = load("res://assets/sprites/kanji.png")
+	speaker_on = load("res://assets/sprites/speaker_on.png")
+	speaker_off = load("res://assets/sprites/speaker_off.png")
+	font_bold = load("res://assets/fonts/Inter-Bold.ttf")
+	font_med = load("res://assets/fonts/Inter-Medium.ttf")
+	var tracked := FontVariation.new()
+	tracked.base_font = font_bold
+	tracked.set_spacing(TextServer.SPACING_GLYPH, 6)
+	font_title = tracked
+
+
+func _build_sky() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = -10
+	add_child(layer)
+	sky_rect = ColorRect.new()
+	sky_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sky_rect.color = Color("07080E")
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_mat.set_shader_parameter("grain", grain_tex)
+	sky_rect.material = sky_mat
+	layer.add_child(sky_rect)
+	var world := Node2D.new()
+	layer.add_child(world)
+	for _i in 4:
+		var far := Sprite2D.new()
+		far.texture = ridge_far_tex
+		far.centered = false
+		far.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		world.add_child(far)
+		far_ridges.append(far)
+		var near := Sprite2D.new()
+		near.texture = ridge_near_tex
+		near.centered = false
+		near.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		world.add_child(near)
+		near_ridges.append(near)
+	mist = Sprite2D.new()
+	mist.texture = mist_tex
+	mist.centered = true
+	mist.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	world.add_child(mist)
+	for _i in 18:
+		var sprite := Sprite2D.new()
+		sprite.texture = mote_tex
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		var mat := CanvasItemMaterial.new()
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		sprite.material = mat
+		world.add_child(sprite)
+		motes.append({
+			"sprite": sprite,
+			"x": randf(),
+			"y": randf() * 0.62,
+			"sp": randf_range(0.006, 0.018),
+			"sc": randf_range(0.08, 0.22),
+			"a": randf_range(0.12, 0.38),
+			"ph": randf() * TAU,
+		})
+
+
+func _build_world() -> void:
+	tiles_root = Node2D.new()
+	tiles_root.y_sort_enabled = true
+	add_child(tiles_root)
+	for _i in 28:
+		pool.append(_make_tile())
+	trail = _make_line(Color(1, 0.55, 0.22, 0.0), Color(1, 0.78, 0.45, 0.55), Color(1, 0.95, 0.85, 0.0))
+	add_child(trail)
+	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))
+	add_child(trail_core)
+	for _i in 4:
+		var ring := Sprite2D.new()
+		ring.texture = ring_tex
+		ring.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		ring.visible = false
+		var mat := CanvasItemMaterial.new()
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		ring.material = mat
+		add_child(ring)
+		wave_sprites.append(ring)
+	coach_ring = Sprite2D.new()
+	coach_ring.texture = ring_tex
+	coach_ring.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	coach_ring.visible = false
+	var coach_mat := CanvasItemMaterial.new()
+	coach_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	coach_ring.material = coach_mat
+	add_child(coach_ring)
+	halo = Sprite2D.new()
+	halo.texture = glow_tex
+	halo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var halo_mat := CanvasItemMaterial.new()
+	halo_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	halo.material = halo_mat
+	add_child(halo)
+	spark = Sprite2D.new()
+	spark.texture = spark_tex
+	spark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(spark)
+	for _i in 40:
+		var mote := Sprite2D.new()
+		mote.texture = mote_tex
+		mote.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		mote.visible = false
+		var mat := CanvasItemMaterial.new()
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		mote.material = mat
+		add_child(mote)
+		bit_sprites.append(mote)
+
+
+func _make_tile() -> Dictionary:
+	var root := Node2D.new()
+	tiles_root.add_child(root)
+	var shadow := Sprite2D.new()
+	shadow.texture = shadow_tex
+	shadow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	root.add_child(shadow)
+	var base := Sprite2D.new()
+	base.texture = tile_tex[0]
+	base.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	root.add_child(base)
+	var top := Sprite2D.new()
+	top.texture = tile_tex[1]
+	top.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	root.add_child(top)
+	var glow := Sprite2D.new()
+	glow.texture = glow_tex
+	glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	glow.material = mat
+	root.add_child(glow)
+	var gem := Sprite2D.new()
+	gem.texture = gem_tex
+	gem.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	gem.visible = false
+	root.add_child(gem)
+	root.visible = false
+	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem": gem}
+
+
+func _make_line(tail: Color, mid: Color, head: Color) -> Line2D:
+	var line := Line2D.new()
+	line.joint_mode = Line2D.LINE_JOINT_ROUND
+	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	line.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	line.width = 12.0
+	var grad := Gradient.new()
+	grad.set_color(0, tail)
+	grad.set_color(1, head)
+	grad.add_point(0.42, mid)
+	line.gradient = grad
+	return line
+
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	add_child(layer)
+	hud = Control.new()
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud)
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dimmer = ColorRect.new()
+	dimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dimmer.color = Color(0, 0, 0, 0)
+	hud.add_child(dimmer)
+	flash = ColorRect.new()
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash.color = Color(1, 1, 1, 0)
+	hud.add_child(flash)
+	title_label = _label("HIBANA", font_title, 68, CREAM, 0)
+	kanji = TextureRect.new()
+	kanji.texture = kanji_tex
+	kanji.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	kanji.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	kanji.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kanji.modulate = Color("F6ECD6")
+	hud.add_child(kanji)
+	title_hint = _label("Tap to veer", font_med, 22, CREAM, 0)
+	title_best = _label("", font_med, 16, MUTED, 0)
+	hud_score = _label("0", font_bold, 84, CREAM, 10)
+	hud_best = _label("", font_med, 16, MUTED, 0)
+	hud_combo = _label("", font_bold, 22, GOLD, 0)
+	coach_label = _label("TAP", font_bold, 20, GOLD, 6)
+	over_reason = _label("", font_med, 20, ROSE, 0)
+	over_new = _label("NEW BEST", font_bold, 16, GOLD, 0)
+	over_score = _label("0", font_bold, 96, CREAM, 12)
+	over_best = _label("", font_med, 16, MUTED, 0)
+	over_meta = _label("", font_med, 16, MUTED, 0)
+	over_hint = _label("Tap to retry", font_med, 22, CREAM, 0)
+	pause_label = _label("Paused", font_bold, 42, CREAM, 8)
+	pause_hint = _label("Tap to resume", font_med, 18, MUTED, 0)
+	for _i in 8:
+		var floater := _label("", font_bold, 24, CREAM, 6)
+		floater.visible = false
+		floater_labels.append(floater)
+	sound_button = TextureButton.new()
+	sound_button.ignore_texture_size = true
+	sound_button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	sound_button.texture_normal = speaker_on
+	sound_button.modulate = Color(1, 1, 1, 0.8)
+	sound_button.pressed.connect(_on_sound_pressed)
+	hud.add_child(sound_button)
+
+
+func _label(text: String, font: Font, size: int, color: Color, outline: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var settings := LabelSettings.new()
+	settings.font = font
+	settings.font_size = size
+	settings.font_color = color
+	if outline > 0:
+		settings.outline_size = outline
+		settings.outline_color = Color(0, 0, 0, 0.55)
+	label.label_settings = settings
+	hud.add_child(label)
+	return label
