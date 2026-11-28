@@ -232,31 +232,30 @@ def make_gem() -> Image.Image:
 
 
 def make_bomb() -> Image.Image:
-    """Ink lacquer sphere, ember heart, a short gold fuse."""
+    """A red lacquer seal set into the stone, with a hot core and a short fuse."""
     w = h = 192
-    px = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    cx, cy = w / 2.0, h / 2.0 + 8.0
-    # Warm halo, then an opaque ink shell so the bead reads on a dark stone.
-    _radial(px, w, h, cx, cy, 78, (1.0, 0.45, 0.18, 0.42), power=1.8)
+    cx, cy = w / 2.0, h / 2.0 + 6.0
     shell = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    _radial(shell, w, h, cx, cy + 2, 48, (0.11, 0.07, 0.08, 1.0), power=1.15, add=False)
-    _radial(shell, w, h, cx, cy + 6, 22, (0.72, 0.22, 0.08, 1.0), power=1.25, add=False)
-    _radial(shell, w, h, cx - 2, cy + 2, 10, (1.0, 0.62, 0.28, 1.0), power=1.1, add=False)
-    _radial(shell, w, h, cx - 14, cy - 14, 11, (0.95, 0.90, 0.82, 0.70), power=1.4)
-    img = Image.alpha_composite(_to_image(px, w, h), _to_image(shell, w, h))
+    _radial(shell, w, h, cx, cy, 58, (0.45, 0.05, 0.04, 1.0), power=1.05, add=False)
+    _radial(shell, w, h, cx, cy + 2, 40, (0.78, 0.08, 0.05, 1.0), power=1.2, add=False)
+    _radial(shell, w, h, cx, cy + 4, 22, (1.0, 0.28, 0.08, 1.0), power=1.15, add=False)
+    _radial(shell, w, h, cx - 2, cy, 9, (1.0, 0.72, 0.38, 1.0), power=1.05, add=False)
+    _radial(shell, w, h, cx - 16, cy - 16, 10, (1.0, 0.55, 0.40, 0.45), power=1.4)
+    img = _to_image(shell, w, h)
     rim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(rim)
-    d.ellipse((cx - 46, cy - 44, cx + 46, cy + 50), outline=(232, 204, 148, 210), width=2)
+    d.ellipse((cx - 52, cy - 50, cx + 52, cy + 54), outline=(255, 90, 54, 230), width=4)
+    d.ellipse((cx - 44, cy - 42, cx + 44, cy + 46), outline=(120, 18, 12, 180), width=2)
     fuse = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     fd = ImageDraw.Draw(fuse)
-    fd.line([(cx, cy - 46), (cx + 5, cy - 64), (cx + 16, cy - 76)], fill=(232, 204, 148, 235), width=3)
+    fd.line([(cx, cy - 50), (cx + 6, cy - 66), (cx + 16, cy - 76)], fill=(255, 120, 64, 240), width=3)
     spark = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    _radial(spark, w, h, cx + 18, cy - 78, 12, (1.0, 0.78, 0.40, 0.90), power=1.15)
-    _radial(spark, w, h, cx + 18, cy - 78, 4, (1.0, 0.98, 0.92, 1.0), power=1.0)
+    _radial(spark, w, h, cx + 18, cy - 78, 14, (1.0, 0.35, 0.08, 0.95), power=1.2)
+    _radial(spark, w, h, cx + 18, cy - 78, 5, (1.0, 0.92, 0.7, 1.0), power=1.0)
     img = Image.alpha_composite(img, rim)
     img = Image.alpha_composite(img, fuse)
     img = Image.alpha_composite(img, _to_image(spark, w, h))
-    return img.filter(ImageFilter.GaussianBlur(radius=0.4))
+    return img.filter(ImageFilter.GaussianBlur(radius=0.35))
 
 
 def make_mote() -> Image.Image:

@@ -684,14 +684,23 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		telegraph = 0.16
 	if p.lantern:
 		telegraph = maxf(telegraph, 0.55 + 0.25 * sin(time * 3.2))
+	if p.bomb and p.i >= model.next_index:
+		telegraph = maxf(telegraph, 0.82 + 0.18 * sin(time * 4.2 + float(p.i)))
 	var hot := float(ignite.get(p.i, 0.0))
 	var glow_a := clampf(telegraph + hot * 0.85, 0.0, 1.0) * fade
+	if p.bomb and p.i >= model.next_index and ahead > 0.0:
+		var lift := 1.0
+		if screen_y < limit + 54.0:
+			lift = clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+		glow_a = maxf(glow_a, telegraph * lift)
 	glow.visible = glow_a > 0.04
 	var edge: Color = act["edge"]
 	if p.lantern:
 		edge = Color("FFD0A4")
+	if p.bomb and p.i >= model.next_index:
+		edge = Color("FF3B2A")
 	glow.modulate = Color(edge.r, edge.g, edge.b, glow_a)
-	var gs := (0.85 if p.lantern else 0.62) * cam_zoom * (1.0 + hot * 0.25)
+	var gs := (0.95 if p.bomb and p.i >= model.next_index else 0.85 if p.lantern else 0.62) * cam_zoom * (1.0 + hot * 0.25)
 	glow.scale = Vector2(gs, gs * 0.72)
 	glow.position = Vector2(0, -2.0)
 	var gem: Sprite2D = view["gem"]
@@ -718,18 +727,23 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		gem_glow.scale = Vector2.ONE * 0.72 * cam_zoom
 		gem_glow.modulate = Color(tint.r, tint.g, tint.b, 0.62 * gem_fade)
 	var bomb: Sprite2D = view["bomb"]
+	var bomb_glow: Sprite2D = view["bomb_glow"]
 	var show_bomb := p.bomb and p.i >= model.next_index
 	bomb.visible = show_bomb
+	bomb_glow.visible = show_bomb
 	if show_bomb:
-		var bob_b := sin(time * 3.1 + float(p.i)) * 1.6
-		bomb.position = Vector2(0, -18.0 * cam_zoom + bob_b)
-		bomb.scale = Vector2.ONE * 0.36 * cam_zoom
+		var pulse := 0.82 + 0.18 * sin(time * 4.2 + float(p.i))
+		bomb.position = Vector2.ZERO
+		bomb.scale = Vector2.ONE * 0.52 * cam_zoom
+		bomb_glow.position = Vector2(0, -2.0)
+		bomb_glow.scale = Vector2(1.55, 1.15) * cam_zoom * pulse
 		var bomb_fade := fade
 		if ahead > 0.0:
 			bomb_fade = 1.0
 			if screen_y < limit + 54.0:
 				bomb_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
 		bomb.modulate = Color(1, 1, 1, bomb_fade)
+		bomb_glow.modulate = Color(1.0, 0.16, 0.05, bomb_fade)
 
 
 func _update_arches() -> void:
@@ -846,7 +860,7 @@ func _update_coach() -> void:
 				if ahead < -0.2 or ahead > 9.0 or ahead >= best:
 					continue
 				best = ahead
-				stone = model.platforms[bomb.i - 1]
+				stone = bomb
 				mark = "JUMP"
 		if not taught_hold:
 			for i in range(start, model.platforms.size()):
@@ -860,7 +874,8 @@ func _update_coach() -> void:
 				stone = line
 				mark = "HOLD"
 	var show := stone != null
-	coach_ring.visible = show
+	# The bomb itself marks its stone. A ring on the takeoff reads as a second bomb.
+	coach_ring.visible = show and mark != "JUMP"
 	coach_label.visible = show
 	if not show:
 		return
@@ -1488,13 +1503,21 @@ func _make_tile() -> Dictionary:
 	gem.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	gem.visible = false
 	root.add_child(gem)
+	var bomb_glow := Sprite2D.new()
+	bomb_glow.texture = glow_tex
+	bomb_glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var bomb_mat := CanvasItemMaterial.new()
+	bomb_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	bomb_glow.material = bomb_mat
+	bomb_glow.visible = false
+	root.add_child(bomb_glow)
 	var bomb := Sprite2D.new()
 	bomb.texture = bomb_tex
 	bomb.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	bomb.visible = false
 	root.add_child(bomb)
 	root.visible = false
-	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb": bomb}
+	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb_glow": bomb_glow, "bomb": bomb}
 
 
 func _make_ribbon() -> Line2D:
