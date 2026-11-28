@@ -580,6 +580,41 @@ def build_preview(tile: Image.Image, spark: Image.Image, gem: Image.Image, ring:
     print("  preview stones")
 
 
+def make_arch() -> Image.Image:
+    """A short, wide portal. White so the game can color it for the gate ahead."""
+    w, h = 520, 300
+    outer = Image.new("L", (w, h), 0)
+    od = ImageDraw.Draw(outer)
+    od.pieslice([28, 8, 492, 430], 180, 360, fill=255)
+    od.rectangle([28, 150, 64, 286], fill=255)
+    od.rectangle([456, 150, 492, 286], fill=255)
+    inner = Image.new("L", (w, h), 0)
+    ind = ImageDraw.Draw(inner)
+    ind.pieslice([70, 46, 450, 400], 180, 360, fill=255)
+    ind.rectangle([70, 168, 450, 300], fill=255)
+    band = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(band).arc([48, 26, 472, 410], 198, 342, fill=255, width=4)
+    mask = Image.new("L", (w, h), 0)
+    opx, ipx, mpx = outer.load(), inner.load(), mask.load()
+    for y in range(h):
+        for x in range(w):
+            if opx[x, y] and not ipx[x, y]:
+                mpx[x, y] = 255
+    mask = mask.filter(ImageFilter.GaussianBlur(0.8))
+    glow = mask.filter(ImageFilter.GaussianBlur(7))
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    haze = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    haze.putalpha(glow.point(lambda a: int(a * 0.45)))
+    img.alpha_composite(haze)
+    body = Image.new("RGBA", (w, h), (255, 248, 236, 255))
+    body.putalpha(mask)
+    img.alpha_composite(body)
+    rim = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    rim.putalpha(band.filter(ImageFilter.GaussianBlur(0.6)).point(lambda a: int(min(255, a * 1.3))))
+    img.alpha_composite(rim)
+    return img
+
+
 def main() -> None:
     print("generating")
     tile = make_tile()
@@ -605,6 +640,7 @@ def main() -> None:
     save(kanji, "kanji.png")
     save(make_speaker(False), "speaker_on.png")
     save(make_speaker(True), "speaker_off.png")
+    save(make_arch(), "arch.png")
     save(make_icon(tile), "icon.png")
     # Project icon lives at the root as well.
     make_icon(tile).save(ROOT / "icon.png", "PNG", optimize=True)

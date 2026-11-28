@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_expect(clean.score > clean.cleared, "style scores above distance (%d > %d)" % [clean.score, clean.cleared])
 	_expect(clean.gems > 0, "gems collected (%d)" % clean.gems)
 	_expect(clean.lanterns > 0, "lanterns appear (%d)" % clean.lanterns)
+	_expect(clean.gate >= 3, "gates are passed on the path (%d)" % clean.gate)
 	_expect(clean.speed <= Model.MAX_SPEED + 0.001, "speed capped")
 	var edge = _bot(4, 80, 0.30, true)
 	_expect(edge.alive and edge.cleared >= 80, "late-but-legal line lives (cleared=%d reason=%s)" % [edge.cleared, edge.death_reason])

@@ -111,6 +111,7 @@ var glow_tex: Texture2D
 var gem_tex: Texture2D
 var mote_tex: Texture2D
 var ring_tex: Texture2D
+var arch_tex: Texture2D
 var shadow_tex: Texture2D
 var ridge_far_tex: Texture2D
 var ridge_near_tex: Texture2D
@@ -125,6 +126,8 @@ var far_ridges: Array[Sprite2D] = []
 var near_ridges: Array[Sprite2D] = []
 var mist: Sprite2D
 var tiles_root: Node2D
+var arches_root: Node2D
+var arches: Array[Node2D] = []
 var trail: Line2D
 var trail_core: Line2D
 var spark: Sprite2D
@@ -203,6 +206,7 @@ func _process(dt: float) -> void:
 	_apply_act()
 	_update_backdrop()
 	_update_tiles()
+	_update_arches()
 	_update_spark(dt)
 	_update_trail()
 	_update_fx(dt)
@@ -328,7 +332,7 @@ func _consume(events: Array) -> void:
 				flash_a = maxf(flash_a, 0.14)
 				score_punch = maxf(score_punch, 1.1)
 				audio.gate()
-				_floater("GATE %d" % n, _project(model.px, model.pz) + Vector2(0, -52), edge, 28)
+				_floater("GATE %d" % n, _project(float(event.get("x", model.px)), float(event.get("z", model.pz))) + Vector2(0, -78), edge, 28)
 			"blaze":
 				audio.blaze()
 				score_punch = maxf(score_punch, 1.26)
@@ -582,6 +586,8 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	var limit := get_viewport_rect().size.y * _sky_cutoff()
 	if screen_y < limit + 54.0:
 		fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+	if p.gate_to > 0 and ahead > -0.4:
+		fade = maxf(fade, 0.92)
 	var pop := 1.0 + 0.075 * float(ignite.get(p.i, 0.0))
 	var s := 0.25 * p.r * cam_zoom * pop
 	var base: Sprite2D = view["base"]
@@ -623,6 +629,72 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		gem.position = Vector2(0, -20.0 * cam_zoom + sin(time * 2.6 + float(p.i)) * 2.4)
 		gem.rotation = sin(time * 0.7 + float(p.i)) * 0.16
 		gem.modulate = Color(1, 1, 1, fade)
+
+
+func _update_arches() -> void:
+	var shown := 0
+	var first := maxi(0, model.next_index - 3)
+	var last := mini(model.platforms.size() - 1, model.next_index + 16)
+	for i in range(first, last + 1):
+		var p: RunModel.Platform = model.platforms[i]
+		if p.gate_to <= 0 or shown >= arches.size():
+			continue
+		_place_arch(arches[shown], p)
+		shown += 1
+	for j in range(shown, arches.size()):
+		arches[j].visible = false
+
+
+func _place_arch(node: Node2D, p: RunModel.Platform) -> void:
+	node.visible = true
+	var at := _project(p.x, p.z)
+	var ahead := p.z - model.pz
+	var fade := 1.0
+	if ahead > 13.5:
+		fade = clampf(1.0 - (ahead - 13.5) / 2.5, 0.0, 1.0)
+	elif ahead < -1.2:
+		fade = clampf((ahead + 2.4) / 1.2, 0.0, 1.0)
+	var dest: Color = ACTS[p.gate_to % ACTS.size()]["edge"]
+	var pulse := 0.88 + 0.12 * sin(time * 2.6 + float(p.i))
+	var sprite: Sprite2D = node.get_node("sprite")
+	var label: Label = node.get_node("label")
+	# Texture is 520 by 300. The opening is the upper two thirds, so the
+	# stone sits in the doorway rather than under the feet.
+	var sc := 0.46 * cam_zoom
+	sprite.position = at + Vector2(0, -78.0 * sc)
+	sprite.scale = Vector2(sc, sc)
+	sprite.modulate = Color(dest.r, dest.g, dest.b, fade * pulse)
+	label.text = str(p.gate_to + 1)
+	label.position = sprite.position + Vector2(-40, -108.0 * sc)
+	label.size = Vector2(80, 32)
+	label.modulate = Color(1, 1, 1, fade)
+	label.label_settings.font_color = Color(0.08, 0.1, 0.14, 1)
+	label.label_settings.outline_color = Color(dest.r, dest.g, dest.b, 0.95)
+
+
+func _make_arch() -> Node2D:
+	var node := Node2D.new()
+	node.visible = false
+	arches_root.add_child(node)
+	var sprite := Sprite2D.new()
+	sprite.name = "sprite"
+	sprite.texture = arch_tex
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	node.add_child(sprite)
+	var label := Label.new()
+	label.name = "label"
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var settings := LabelSettings.new()
+	settings.font = font_bold
+	settings.font_size = 22
+	settings.font_color = GOLD
+	settings.outline_size = 4
+	settings.outline_color = Color(0.04, 0.05, 0.08, 0.85)
+	label.label_settings = settings
+	node.add_child(label)
+	return node
 
 
 func _update_spark(dt: float) -> void:
@@ -999,6 +1071,7 @@ func _load_textures() -> void:
 	gem_tex = load("res://assets/sprites/gem.png")
 	mote_tex = load("res://assets/sprites/mote.png")
 	ring_tex = load("res://assets/sprites/ring.png")
+	arch_tex = load("res://assets/sprites/arch.png")
 	shadow_tex = load("res://assets/sprites/shadow.png")
 	ridge_far_tex = load("res://assets/sprites/ridge_far.png")
 	ridge_near_tex = load("res://assets/sprites/ridge_near.png")
@@ -1070,6 +1143,10 @@ func _build_world() -> void:
 	add_child(tiles_root)
 	for _i in 28:
 		pool.append(_make_tile())
+	arches_root = Node2D.new()
+	add_child(arches_root)
+	for _i in 3:
+		arches.append(_make_arch())
 	trail = _make_line(Color(1, 0.55, 0.22, 0.0), Color(1, 0.78, 0.45, 0.55), Color(1, 0.95, 0.85, 0.0))
 	add_child(trail)
 	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))

@@ -51,6 +51,7 @@ var _scripted: Array[int] = [3, 3, 2]
 var _flip_x: float = 0.0
 var _flip_z: float = 0.0
 var _flip_valid: bool = false
+var _gate_at_stone: Dictionary = {}
 
 
 class Platform:
@@ -61,6 +62,7 @@ class Platform:
 	var corner: bool = false
 	var lantern: bool = false
 	var gem: bool = false
+	var gate_to: int = 0
 	var lat: float = 1.0
 	var exit: float = 1.0
 
@@ -93,6 +95,7 @@ func setup(new_seed: int) -> void:
 	_flip_valid = false
 	seed_value = new_seed
 	_rng.seed = new_seed
+	_mark_gates()
 	_ensure(12.0)
 
 
@@ -155,13 +158,20 @@ func _speed_for(i: int) -> float:
 	return GATE_SPEEDS[i]
 
 
+func _mark_gates() -> void:
+	_gate_at_stone.clear()
+	var z := 0.0
+	for g in range(1, 65):
+		z += _speed_for(g - 1) * _hold(g - 1)
+		var idx := maxi(1, int(round(z)))
+		while _gate_at_stone.has(idx):
+			idx += 1
+		_gate_at_stone[idx] = g
+
+
 func _integrate(h: float, events: Array) -> void:
 	_ensure(pz + LOOKAHEAD)
 	run_time += h
-	var next_gate := gate_at(run_time)
-	if next_gate != gate:
-		gate = next_gate
-		events.append({"type": "gate", "gate": gate + 1})
 	speed = _speed_for(gate)
 	px += lat * speed * h
 	pz += speed * h
@@ -201,6 +211,10 @@ func _award(p: Platform, events: Array) -> void:
 			events.append({"type": "gem", "x": p.x, "z": p.z})
 	if p.corner:
 		_score_corner(p, events)
+	if p.gate_to > gate:
+		gate = p.gate_to
+		speed = _speed_for(gate)
+		events.append({"type": "gate", "gate": gate + 1, "x": p.x, "z": p.z})
 
 
 func _score_corner(p: Platform, events: Array) -> void:
@@ -319,6 +333,7 @@ func _ensure(limit_z: float) -> void:
 				p.r = minf(1.40, p.r + 0.24)
 		elif p.i > 4 and _rng.randf() < 0.20:
 			p.gem = true
+		p.gate_to = int(_gate_at_stone.get(p.i, 0))
 		platforms.append(p)
 		_left -= 1
 

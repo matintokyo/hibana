@@ -49,7 +49,7 @@ The first bend is marked **TAP** until you clear one. After that, the path itsel
 
 The number at the top is the one to beat. It turns gold when you pass your best.
 
-Speed stays flat during a gate, then steps up when the clock for that gate runs out. The first gates are short. Each later one lasts longer. The stone color changes with the gate, and the gate number under the score is how far the run got. The run does not pause between gates.
+Speed stays flat during a gate, then steps up when you pass through the next one. The first gates are short. Each later one lasts longer. The stone color changes with the gate, and the gate number under the score is how far the run got. The run does not pause between gates. Each gate is an arch over a stone. The number on the arch is the gate you enter by passing through it.
 
 ## Art
 
