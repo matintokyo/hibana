@@ -62,7 +62,7 @@ var audio: AudioDirector
 var time := 0.0
 var cam_x := 0.0
 var cam_z := 0.0
-var cam_zoom := 1.0
+var cam_zoom := 0.75
 var anchor_y := 0.72
 var trauma := 0.0
 var shake := Vector2.ZERO
@@ -84,6 +84,7 @@ var final_score := 0
 var final_reason := ""
 var final_perfects := 0
 var final_gems := 0
+var final_gate := 1
 var showed_new := false
 
 var ignite := {}
@@ -140,6 +141,7 @@ var kanji: TextureRect
 var title_hint: Label
 var title_best: Label
 var hud_score: Label
+var hud_gate: Label
 var hud_best: Label
 var hud_combo: Label
 var coach_label: Label
@@ -320,6 +322,13 @@ func _consume(events: Array) -> void:
 				audio.lantern()
 				score_punch = maxf(score_punch, 1.14)
 				_floater("+2", _project(event["x"], event["z"]) + Vector2(0, -18), GOLD, 24)
+			"gate":
+				var n := int(event["gate"])
+				var edge: Color = ACTS[model.gate % ACTS.size()]["edge"]
+				flash_a = maxf(flash_a, 0.14)
+				score_punch = maxf(score_punch, 1.1)
+				audio.gate()
+				_floater("GATE %d" % n, _project(model.px, model.pz) + Vector2(0, -52), edge, 28)
 			"blaze":
 				audio.blaze()
 				score_punch = maxf(score_punch, 1.26)
@@ -339,6 +348,7 @@ func _begin_death() -> void:
 	final_reason = model.death_reason
 	final_perfects = model.perfects
 	final_gems = model.gems
+	final_gate = model.gate + 1
 	spark_draw = spark.position
 	var dir := Vector2(model.lat * PIX_X, -PIX_Z).normalized()
 	spark_vel = dir * 80.0
@@ -431,7 +441,10 @@ func _follow_camera(dt: float) -> void:
 	var kz := 1.0 - exp(-7.5 * dt)
 	cam_x = lerpf(cam_x, model.px, kx)
 	cam_z = lerpf(cam_z, model.pz + 0.25, kz)
-	cam_zoom = lerpf(cam_zoom, _desired_zoom(), 1.0 - exp(-4.5 * dt))
+	var target := _desired_zoom()
+	# Pull back quickly enough to keep a wide bend on screen, then return slowly.
+	var rate := 2.4 if target < cam_zoom else 0.7
+	cam_zoom = lerpf(cam_zoom, target, 1.0 - exp(-rate * dt))
 
 
 func _snap_camera() -> void:
@@ -441,15 +454,22 @@ func _snap_camera() -> void:
 
 
 func _desired_zoom() -> float:
+	var fit := _zoom_to_fit()
+	if fit >= 0.71:
+		return 0.75
+	return maxf(fit, 0.60)
+
+
+func _zoom_to_fit() -> float:
 	var vp := get_viewport_rect().size
-	var half := vp.x * 0.5 - 34.0
+	var half := vp.x * 0.5 - 28.0
 	var max_dx := 1.2
-	var last := mini(model.platforms.size() - 1, model.next_index + 7)
+	var last := mini(model.platforms.size() - 1, model.next_index + 8)
 	for i in range(maxi(0, model.next_index - 1), last + 1):
 		var p: RunModel.Platform = model.platforms[i]
 		max_dx = maxf(max_dx, absf(p.x - model.px))
-	var need := max_dx * PIX_X + PIX_X * 1.35
-	return clampf(half / maxf(need, 1.0), 0.64, 1.05)
+	var need := max_dx * PIX_X + 80.0
+	return half / maxf(need, 1.0)
 
 
 func _project(x: float, z: float) -> Vector2:
@@ -469,24 +489,8 @@ func _sky_cutoff() -> float:
 	return 0.04
 
 
-func _heat() -> float:
-	return clampf(float(model.cleared) / 36.0, 0.0, 3.0)
-
-
 func _act() -> Dictionary:
-	var heat := _heat()
-	var i := mini(int(floor(heat)), ACTS.size() - 2)
-	var f := heat - float(i)
-	if heat >= float(ACTS.size() - 1):
-		return ACTS.back()
-	return _lerp_act(ACTS[i], ACTS[i + 1], f)
-
-
-func _lerp_act(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
-	var out := {}
-	for key in a.keys():
-		out[key] = (a[key] as Color).lerp(b[key], t)
-	return out
+	return ACTS[model.gate % ACTS.size()]
 
 
 func _apply_act() -> void:
@@ -541,12 +545,8 @@ func _place_ridges(sprites: Array[Sprite2D], tex: Texture2D, y: float, parallax:
 
 func _update_tiles() -> void:
 	var act := act_now
-	var heat := _heat()
-	var base_i := mini(int(floor(heat)), tile_tex.size() - 2)
-	var blend := heat - float(base_i)
-	if heat >= float(tile_tex.size() - 1):
-		base_i = tile_tex.size() - 2
-		blend = 1.0
+	var base_i := model.gate % tile_tex.size()
+	var blend := 0.0
 	var corner := model.next_corner(model.pz - 0.05)
 	next_corner_id = corner.i if corner != null else -1
 	var first := maxi(0, model.next_index - 5)
@@ -587,7 +587,7 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	var base: Sprite2D = view["base"]
 	var top: Sprite2D = view["top"]
 	base.texture = tile_tex[base_i]
-	top.texture = tile_tex[base_i + 1]
+	top.texture = tile_tex[(base_i + 1) % tile_tex.size()]
 	base.scale = Vector2(s, s)
 	top.scale = Vector2(s, s)
 	base.modulate = Color(1, 1, 1, fade)
@@ -813,6 +813,7 @@ func _update_hud(dt: float) -> void:
 	title_best.visible = state == Phase.TITLE and best > 0
 	var playing := state == Phase.PLAY or state == Phase.DYING or state == Phase.PAUSED
 	hud_score.visible = playing
+	hud_gate.visible = playing
 	hud_best.visible = playing and best > 0
 	hud_combo.visible = playing and model.combo >= 2
 	var over := state == Phase.OVER
@@ -855,13 +856,20 @@ func _update_hud(dt: float) -> void:
 	var score_color := GOLD if ahead else CREAM
 	if hud_score.label_settings.font_color != score_color:
 		hud_score.label_settings.font_color = score_color
+	var gate_text := "GATE  %d" % (model.gate + 1 if state != Phase.OVER else final_gate)
+	if hud_gate.text != gate_text:
+		hud_gate.text = gate_text
+	var gate_color: Color = act_now["edge"] if not act_now.is_empty() else GOLD
+	if hud_gate.label_settings.font_color != gate_color:
+		hud_gate.label_settings.font_color = gate_color
+	_place(hud_gate, 0.0, top + 96.0, vp.x, 26.0)
 	if hud_best.text != best_text:
 		hud_best.text = best_text
-	_place(hud_best, 0.0, top + 96.0, vp.x, 28.0)
+	_place(hud_best, 0.0, top + 122.0, vp.x, 28.0)
 	var combo_text := "×%d" % model.combo
 	if hud_combo.text != combo_text:
 		hud_combo.text = combo_text
-	_place(hud_combo, 0.0, top + (124.0 if best > 0 else 98.0), vp.x, 30.0)
+	_place(hud_combo, 0.0, top + (150.0 if best > 0 else 122.0), vp.x, 30.0)
 	var y := vp.y * 0.60
 	over_reason.text = _reason_copy(final_reason)
 	_place(over_reason, 0.0, y, vp.x, 32.0)
@@ -889,6 +897,7 @@ func _update_hud(dt: float) -> void:
 
 func _meta_line() -> String:
 	var parts: PackedStringArray = []
+	parts.append("Gate %d" % final_gate)
 	if final_perfects > 0:
 		parts.append("%d perfect" % final_perfects)
 	if final_gems > 0:
@@ -1179,6 +1188,7 @@ func _build_hud() -> void:
 	title_hint = _label("Tap to veer", font_med, 22, CREAM, 0)
 	title_best = _label("", font_med, 16, MUTED, 0)
 	hud_score = _label("0", font_bold, 84, CREAM, 10)
+	hud_gate = _label("GATE  1", font_bold, 18, GOLD, 0)
 	hud_best = _label("", font_med, 16, MUTED, 0)
 	hud_combo = _label("", font_bold, 22, GOLD, 0)
 	coach_label = _label("TAP", font_bold, 20, GOLD, 6)

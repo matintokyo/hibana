@@ -10,7 +10,10 @@ const SPACING := 1.0
 const SUPPORT_EPS := 0.03
 const MAX_SPEED := 5.15
 const BASE_SPEED := 2.22
-const SPEED_PER := 0.033
+## Flat speed for each gate. The last entry is the cap.
+const GATE_SPEEDS: Array[float] = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15]
+## How long each gate lasts, in seconds. Early gates are short. Later ones stretch.
+const GATE_HOLDS: Array[float] = [5.0, 7.0, 9.0, 12.0, 16.0, 21.0]
 const PERFECT_DIST := 0.34
 const NEAR_DIST := 0.52
 const GEM_DIST := 0.40
@@ -22,6 +25,8 @@ var px: float = 0.0
 var pz: float = 0.0
 var lat: float = 1.0
 var speed: float = BASE_SPEED
+var run_time: float = 0.0
+var gate: int = 0
 var alive: bool = true
 var score: int = 0
 var combo: int = 0
@@ -66,6 +71,8 @@ func setup(new_seed: int) -> void:
 	pz = 0.0
 	lat = 1.0
 	speed = BASE_SPEED
+	run_time = 0.0
+	gate = 0
 	alive = true
 	score = 0
 	combo = 0
@@ -119,9 +126,43 @@ func next_corner(from_z: float) -> Platform:
 	return null
 
 
+func gate_at(t: float) -> int:
+	var left := maxf(t, 0.0)
+	var i := 0
+	while i < 64:
+		var hold := _hold(i)
+		if left < hold:
+			return i
+		left -= hold
+		i += 1
+	return i
+
+
+func speed_at(t: float) -> float:
+	return _speed_for(gate_at(t))
+
+
+func _hold(i: int) -> float:
+	if i < GATE_HOLDS.size():
+		return GATE_HOLDS[i]
+	var extra := i - GATE_HOLDS.size() + 1
+	return 26.0 + float(extra) * 5.0
+
+
+func _speed_for(i: int) -> float:
+	if i >= GATE_SPEEDS.size():
+		return MAX_SPEED
+	return GATE_SPEEDS[i]
+
+
 func _integrate(h: float, events: Array) -> void:
 	_ensure(pz + LOOKAHEAD)
-	speed = minf(MAX_SPEED, BASE_SPEED + float(cleared) * SPEED_PER)
+	run_time += h
+	var next_gate := gate_at(run_time)
+	if next_gate != gate:
+		gate = next_gate
+		events.append({"type": "gate", "gate": gate + 1})
+	speed = _speed_for(gate)
 	px += lat * speed * h
 	pz += speed * h
 	if _support_at(px, pz) < 0:
