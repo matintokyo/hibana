@@ -258,75 +258,6 @@ def make_bomb() -> Image.Image:
     return img.filter(ImageFilter.GaussianBlur(radius=0.35))
 
 
-def make_hold_ring() -> Image.Image:
-    """A hollow lacquer ring. The press starts in the opening."""
-    w = h = 176
-    cx = cy = w / 2.0
-    shell = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    _radial(shell, w, h, cx, cy, 78, (1.0, 0.12, 0.04, 0.55), power=2.4)
-    img = _to_image(shell, w, h)
-    ring = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    px = ring.load()
-    outer, inner = 62.0, 40.0
-    for y in range(h):
-        for x in range(w):
-            dx = x + 0.5 - cx
-            dy = y + 0.5 - cy
-            dist = math.hypot(dx, dy)
-            band = smoothstep(inner - 3.0, inner + 2.5, dist) * (1.0 - smoothstep(outer - 1.5, outer + 3.0, dist))
-            if band <= 0.0:
-                continue
-            # Darker in the groove, hot on the outer lip, a soft highlight above.
-            lip = smoothstep(outer - 10.0, outer - 1.0, dist)
-            groove = 1.0 - smoothstep(inner + 1.0, (inner + outer) * 0.5, dist)
-            light = clamp(0.55 - dy / outer)
-            r = 0.55 + 0.40 * lip + 0.12 * light
-            g = 0.05 + 0.18 * lip + 0.08 * light
-            b = 0.03 + 0.06 * lip
-            r = r * (1.0 - 0.35 * groove) + 0.28 * groove
-            g *= 1.0 - 0.45 * groove
-            a = band * (0.92 + 0.08 * light)
-            px[x, y] = (int(r * 255), int(g * 255), int(b * 255), int(clamp(a) * 255))
-    img = Image.alpha_composite(img, ring)
-    img = img.filter(ImageFilter.GaussianBlur(radius=0.35))
-    # The opening stays clear, so the red line shows through the press.
-    cleared = img.load()
-    for y in range(h):
-        for x in range(w):
-            if math.hypot(x + 0.5 - cx, y + 0.5 - cy) < inner - 2.0:
-                cleared[x, y] = (0, 0, 0, 0)
-    return img
-
-
-def make_hold_end() -> Image.Image:
-    """A short lacquer stroke. Laid across the line, it is where the hold ends."""
-    w, h = 192, 72
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    cx, cy = w / 2.0, h / 2.0
-    stroke = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    px = stroke.load()
-    for y in range(h):
-        for x in range(w):
-            dx = (x + 0.5 - cx) / 78.0
-            dy = (y + 0.5 - cy) / 11.0
-            body = dx * dx + dy * dy
-            if body >= 1.0:
-                continue
-            edge = math.sqrt(body)
-            core = clamp(1.0 - abs(dy) * 1.15)
-            hot = clamp(1.0 - abs(dx) * 1.4) * core
-            r = 0.62 + 0.38 * hot
-            g = 0.06 + 0.22 * hot
-            b = 0.03 + 0.06 * hot
-            a = (1.0 - smoothstep(0.72, 1.0, edge)) * (0.9 + 0.1 * hot)
-            px[x, y] = (int(r * 255), int(g * 255), int(clamp(b) * 255), int(clamp(a) * 255))
-    glow = stroke.filter(ImageFilter.GaussianBlur(radius=3.2))
-    glow = Image.eval(glow, lambda v: int(v * 0.55))
-    img = Image.alpha_composite(img, glow)
-    img = Image.alpha_composite(img, stroke.filter(ImageFilter.GaussianBlur(radius=0.35)))
-    return img
-
-
 def make_mote() -> Image.Image:
     w = h = 64
     px = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
@@ -865,8 +796,6 @@ def main() -> None:
     gem = make_gem()
     save(gem, "gem.png")
     save(make_bomb(), "bomb.png")
-    save(make_hold_ring(), "hold_ring.png")
-    save(make_hold_end(), "hold_end.png")
     save(make_mote(), "mote.png")
     ring = make_ring()
     save(ring, "ring.png")

@@ -109,10 +109,9 @@ var bits: Array = []
 var waves: Array = []
 var pool: Array = []
 var ribbons: Array[Line2D] = []
-var hold_rings: Array[Sprite2D] = []
-var hold_ring_glows: Array[Sprite2D] = []
-var hold_ends: Array[Sprite2D] = []
-var hold_end_glows: Array[Sprite2D] = []
+var groove_mats: Array[CanvasItemMaterial] = []
+var ribbon_glow_mat: CanvasItemMaterial
+var bomb_clear_mat: ShaderMaterial
 var motes: Array = []
 var next_corner_id := -1
 var act_now: Dictionary = {}
@@ -131,8 +130,6 @@ var spark_tex: Texture2D
 var glow_tex: Texture2D
 var gem_tex: Texture2D
 var bomb_tex: Texture2D
-var hold_ring_tex: Texture2D
-var hold_end_tex: Texture2D
 var mote_tex: Texture2D
 var ring_tex: Texture2D
 var arch_tex: Array[Texture2D] = []
@@ -680,9 +677,9 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	top.scale = Vector2(s, s)
 	base.modulate = Color(1, 1, 1, fade)
 	top.modulate = Color(1, 1, 1, fade * blend)
-	# The white highlight reads as a reward. A hold line is a hazard, so the stone stays quiet.
-	var quiet := 1.0 if p.line_id != 0 else 0.0
-	(base.material as ShaderMaterial).set_shader_parameter("quiet", quiet)
+	# A live hold quiets the white highlight. A cleared one is an ordinary stone again.
+	var line_live := p.line_id != 0 and p.i + (2 - p.line_at) >= model.next_index
+	base.material = view["stone_mat"] if line_live else null
 	var shadow: Sprite2D = view["shadow"]
 	shadow.scale = Vector2(s * 1.25, s * 0.62)
 	shadow.position = Vector2(0, 16.0 * cam_zoom)
@@ -695,13 +692,15 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		telegraph = 0.16
 	if p.lantern:
 		telegraph = maxf(telegraph, 0.55 + 0.25 * sin(time * 3.2))
-	if p.bomb and p.i >= model.next_index:
+	var bomb_live := p.bomb and p.i >= model.next_index
+	var bomb_done := p.bomb and p.i < model.next_index
+	if bomb_live:
 		telegraph = maxf(telegraph, 0.82 + 0.18 * sin(time * 4.2 + float(p.i)))
-	if p.line_id != 0 and p.i >= model.next_index:
-		telegraph = maxf(telegraph, 0.78 + 0.18 * sin(time * 3.6 + float(p.i)))
+	elif bomb_done:
+		telegraph = maxf(telegraph, 0.62 + 0.16 * sin(time * 3.4 + float(p.i)))
 	var hot := float(ignite.get(p.i, 0.0))
 	var glow_a := clampf(telegraph + hot * 0.85, 0.0, 1.0) * fade
-	if (p.bomb or p.line_id != 0) and p.i >= model.next_index and ahead > 0.0:
+	if bomb_live and ahead > 0.0:
 		var lift := 1.0
 		if screen_y < limit + 54.0:
 			lift = clampf((screen_y - limit) / 54.0, 0.0, 1.0)
@@ -710,17 +709,17 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	var edge: Color = act["edge"]
 	if p.lantern:
 		edge = Color("FFD0A4")
-	if p.bomb and p.i >= model.next_index:
+	if bomb_live:
 		edge = Color("FF3B2A")
-	elif p.line_id != 0 and p.i >= model.next_index:
-		edge = Color("FF3B2A")
+	elif bomb_done:
+		edge = Color("3DDC7A")
 	glow.modulate = Color(edge.r, edge.g, edge.b, glow_a)
 	var glow_scale := 0.62
 	if p.lantern:
 		glow_scale = 0.85
-	if p.bomb and p.i >= model.next_index:
+	if bomb_live:
 		glow_scale = 0.95
-	elif p.line_id != 0 and p.i >= model.next_index:
+	elif bomb_done:
 		glow_scale = 0.9
 	var gs := glow_scale * cam_zoom * (1.0 + hot * 0.25)
 	glow.scale = Vector2(gs, gs * 0.72)
@@ -750,7 +749,7 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		gem_glow.modulate = Color(tint.r, tint.g, tint.b, 0.62 * gem_fade)
 	var bomb: Sprite2D = view["bomb"]
 	var bomb_glow: Sprite2D = view["bomb_glow"]
-	var show_bomb := p.bomb and p.i >= model.next_index
+	var show_bomb := p.bomb
 	bomb.visible = show_bomb
 	bomb_glow.visible = show_bomb
 	if show_bomb:
@@ -764,8 +763,15 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 			bomb_fade = 1.0
 			if screen_y < limit + 54.0:
 				bomb_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
-		bomb.modulate = Color(1, 1, 1, bomb_fade)
-		bomb_glow.modulate = Color(1.0, 0.16, 0.05, bomb_fade)
+		if bomb_done:
+			bomb.material = bomb_clear_mat
+			bomb.modulate = Color(1, 1, 1, bomb_fade)
+			bomb_glow.scale = Vector2(1.75, 1.3) * cam_zoom * pulse
+			bomb_glow.modulate = Color(0.15, 1.0, 0.35, bomb_fade)
+		else:
+			bomb.material = null
+			bomb.modulate = Color(1, 1, 1, bomb_fade)
+			bomb_glow.modulate = Color(1.0, 0.16, 0.05, bomb_fade)
 
 
 func _update_arches() -> void:
@@ -915,7 +921,7 @@ func _update_coach() -> void:
 
 func _update_ribbons() -> void:
 	var groups := {}
-	var first := maxi(0, model.next_index - 2)
+	var first := maxi(0, model.next_index - 5)
 	var last := mini(model.platforms.size() - 1, model.next_index + 16)
 	for i in range(first, last + 1):
 		var p: RunModel.Platform = model.platforms[i]
@@ -934,100 +940,56 @@ func _update_ribbons() -> void:
 			if slot == null:
 				continue
 			var s: RunModel.Platform = slot
-			pts.append(_project(s.x, s.z) + Vector2(0, -4.0 * cam_zoom))
+			pts.append(_project(s.x, s.z))
 		if pts.size() < 2 or used + 1 >= ribbons.size():
 			continue
+		var fade := 0.0
+		var count := 0
+		for slot in slots:
+			if slot == null:
+				continue
+			var stone: RunModel.Platform = slot
+			fade += _stone_fade(stone.z)
+			count += 1
+		if count == 0:
+			continue
+		fade /= float(count)
+		if fade < 0.05:
+			continue
 		var held := model.line_hold == int(id)
-		var pulse := 0.82 + 0.18 * sin(time * 4.2 + float(id))
-		_place_hold_cues(used >> 1, slots, held, pulse)
-		var bloom := ribbons[used]
-		bloom.points = pts
-		bloom.width = (48.0 if held else 38.0) * cam_zoom * pulse
-		bloom.modulate = Color(1.0, 0.2, 0.05, 1.0 if held else 0.92)
-		bloom.visible = true
-		var core := ribbons[used + 1]
-		core.points = pts
-		core.width = (16.0 if held else 13.0) * cam_zoom
-		core.modulate = Color(1.0, 0.55, 0.28, 1.0)
-		core.visible = true
+		var end_stone: RunModel.Platform = slots[2]
+		var cleared := end_stone != null and end_stone.i < model.next_index
+		var groove := ribbons[used]
+		groove.points = pts
+		groove.visible = true
+		var inlay := ribbons[used + 1]
+		inlay.points = pts
+		inlay.visible = true
+		if cleared:
+			groove.material = ribbon_glow_mat
+			groove.width = 28.0 * cam_zoom
+			groove.modulate = Color(0.2, 0.95, 0.42, 0.9 * fade)
+			inlay.width = 7.0 * cam_zoom
+			inlay.modulate = Color(0.72, 1.0, 0.8, fade)
+		else:
+			groove.material = groove_mats[used >> 1]
+			groove.width = 18.0 * cam_zoom
+			groove.modulate = Color(0.42, 0.16, 0.12, fade)
+			inlay.width = 5.5 * cam_zoom
+			inlay.modulate = Color(0.95, 0.22, 0.1, fade) if held else Color(0.72, 0.12, 0.07, fade)
 		used += 2
 	for j in range(used, ribbons.size()):
 		ribbons[j].visible = false
 		ribbons[j].clear_points()
-	for j in range(used >> 1, hold_rings.size()):
-		hold_rings[j].visible = false
-		hold_ring_glows[j].visible = false
-		hold_ends[j].visible = false
-		hold_end_glows[j].visible = false
 
 
-## A ring where the hold starts, a stroke where it ends.
-func _place_hold_cues(slot: int, stones: Array, held: bool, pulse: float) -> void:
-	if slot >= hold_rings.size():
-		return
-	var start: RunModel.Platform = stones[0]
-	var mid: RunModel.Platform = stones[1]
-	var end: RunModel.Platform = stones[2]
-	var lift := Vector2(0, -4.0 * cam_zoom)
-	if start != null and start.i >= model.next_index - 1:
-		var at := _project(start.x, start.z) + lift
-		var fade := _ahead_fade(start.z, at.y)
-		var breathe := 0.96 + 0.06 * pulse
-		if not held:
-			breathe = 1.02 + 0.08 * pulse
-		_show_cue(hold_ring_glows[slot], hold_rings[slot], at, 0.0, Vector2.ONE * 0.38 * cam_zoom * breathe, fade)
-	else:
-		hold_rings[slot].visible = false
-		hold_ring_glows[slot].visible = false
-	if end != null and end.i >= model.next_index - 1:
-		var at := _project(end.x, end.z) + lift
-		var prev: RunModel.Platform = mid if mid != null else start
-		var dir := Vector2.RIGHT
-		if prev != null:
-			dir = at - (_project(prev.x, prev.z) + lift)
-		if dir.length_squared() < 4.0:
-			dir = Vector2.RIGHT
-		at += dir.normalized() * 7.0 * cam_zoom
-		var fade := _ahead_fade(end.z, at.y)
-		if held:
-			fade = maxf(fade, 0.85)
-		var breathe := 1.0 + (0.08 if held else 0.04) * pulse
-		# Local X is the stroke. Turn it across the path so it reads as the release.
-		_show_cue(hold_end_glows[slot], hold_ends[slot], at, dir.angle() + PI * 0.5, Vector2(0.74, 0.26) * cam_zoom * breathe, fade)
-		hold_end_glows[slot].scale = Vector2(0.7, 0.18) * cam_zoom * breathe
-		hold_end_glows[slot].modulate.a *= 0.4
-	else:
-		hold_ends[slot].visible = false
-		hold_end_glows[slot].visible = false
-
-
-func _ahead_fade(z: float, screen_y: float) -> float:
+func _stone_fade(z: float) -> float:
 	var ahead := z - model.pz
-	var fade := 1.0
 	if ahead > 7.2:
-		fade = clampf(1.0 - (ahead - 7.2) / 3.4, 0.0, 1.0)
-	elif ahead < -0.5:
-		fade = clampf((ahead + 1.6) / 1.1, 0.0, 1.0)
-	var limit := get_viewport_rect().size.y * _sky_cutoff()
-	if screen_y < limit + 54.0:
-		fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
-	return fade
-
-
-func _show_cue(glow: Sprite2D, mark: Sprite2D, at: Vector2, rot: float, scale: Vector2, fade: float) -> void:
-	var on := fade > 0.04
-	glow.visible = on
-	mark.visible = on
-	if not on:
-		return
-	glow.position = at
-	mark.position = at
-	glow.rotation = rot
-	mark.rotation = rot
-	glow.scale = scale * 1.45
-	mark.scale = scale
-	glow.modulate = Color(1.0, 0.14, 0.04, fade * 0.8)
-	mark.modulate = Color(1, 1, 1, fade)
+		return clampf(1.0 - (ahead - 7.2) / 3.4, 0.0, 1.0)
+	if ahead < -1.5:
+		return clampf((ahead + 3.1) / 1.6, 0.0, 1.0)
+	return 1.0
 
 
 func _trace(dt: float) -> void:
@@ -1441,10 +1403,10 @@ func _load_textures() -> void:
 	spark_tex = load("res://assets/sprites/spark.png")
 	glow_tex = load("res://assets/sprites/glow.png")
 	stone_shader = load("res://shaders/stone.gdshader")
+	bomb_clear_mat = ShaderMaterial.new()
+	bomb_clear_mat.shader = load("res://shaders/bomb_clear.gdshader")
 	gem_tex = load("res://assets/sprites/gem.png")
 	bomb_tex = load("res://assets/sprites/bomb.png")
-	hold_ring_tex = load("res://assets/sprites/hold_ring.png")
-	hold_end_tex = load("res://assets/sprites/hold_end.png")
 	mote_tex = load("res://assets/sprites/mote.png")
 	ring_tex = load("res://assets/sprites/ring.png")
 	for name in ["night", "tide", "storm", "ember"]:
@@ -1528,23 +1490,14 @@ func _build_world() -> void:
 	add_child(trail)
 	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))
 	add_child(trail_core)
+	ribbon_glow_mat = CanvasItemMaterial.new()
+	ribbon_glow_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	for i in 8:
 		var ribbon := _make_ribbon(i % 2 == 0)
 		add_child(ribbon)
 		ribbons.append(ribbon)
-	for _i in 4:
-		var ring_glow := _make_cue_glow()
-		var ring := _make_cue_mark(hold_ring_tex)
-		var end_glow := _make_cue_glow()
-		var end_mark := _make_cue_mark(hold_end_tex)
-		add_child(ring_glow)
-		add_child(ring)
-		add_child(end_glow)
-		add_child(end_mark)
-		hold_ring_glows.append(ring_glow)
-		hold_rings.append(ring)
-		hold_end_glows.append(end_glow)
-		hold_ends.append(end_mark)
+		if i % 2 == 0:
+			groove_mats.append(ribbon.material)
 	for _i in 4:
 		var ring := Sprite2D.new()
 		ring.texture = ring_tex
@@ -1598,7 +1551,7 @@ func _make_tile() -> Dictionary:
 	base.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	var stone_mat := ShaderMaterial.new()
 	stone_mat.shader = stone_shader
-	base.material = stone_mat
+	stone_mat.set_shader_parameter("quiet", 1.0)
 	root.add_child(base)
 	var top := Sprite2D.new()
 	top.texture = tile_tex[1]
@@ -1638,29 +1591,10 @@ func _make_tile() -> Dictionary:
 	bomb.visible = false
 	root.add_child(bomb)
 	root.visible = false
-	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb_glow": bomb_glow, "bomb": bomb}
+	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb_glow": bomb_glow, "bomb": bomb, "stone_mat": stone_mat}
 
 
-func _make_cue_glow() -> Sprite2D:
-	var glow := Sprite2D.new()
-	glow.texture = glow_tex
-	glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	glow.visible = false
-	var mat := CanvasItemMaterial.new()
-	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	glow.material = mat
-	return glow
-
-
-func _make_cue_mark(tex: Texture2D) -> Sprite2D:
-	var mark := Sprite2D.new()
-	mark.texture = tex
-	mark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	mark.visible = false
-	return mark
-
-
-func _make_ribbon(additive: bool) -> Line2D:
+func _make_ribbon(groove: bool) -> Line2D:
 	var line := Line2D.new()
 	line.joint_mode = Line2D.LINE_JOINT_ROUND
 	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
@@ -1668,19 +1602,15 @@ func _make_ribbon(additive: bool) -> Line2D:
 	line.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	line.width = 7.0
 	line.visible = false
-	if additive:
+	if groove:
 		var mat := CanvasItemMaterial.new()
-		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
 		line.material = mat
 	var grad := Gradient.new()
-	if additive:
-		grad.set_color(0, Color(1.0, 0.05, 0.02, 0.75))
-		grad.add_point(0.5, Color(1.0, 0.16, 0.04, 1.0))
-		grad.set_color(1, Color(1.0, 0.05, 0.02, 0.75))
-	else:
-		grad.set_color(0, Color(0.72, 0.06, 0.03, 1.0))
-		grad.add_point(0.5, Color(1.0, 0.28, 0.08, 1.0))
-		grad.set_color(1, Color(0.72, 0.06, 0.03, 1.0))
+	var white := Color(1, 1, 1, 1)
+	grad.set_color(0, white)
+	grad.add_point(0.5, white)
+	grad.set_color(1, white)
 	line.gradient = grad
 	return line
 
