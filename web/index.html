@@ -12,8 +12,8 @@ html, body, #canvas {
 }
 
 body {
-	color: white;
-	background-color: black;
+	color: #f6f1e7;
+	background-color: #06070e;
 	overflow: hidden;
 	touch-action: none;
 }
@@ -38,32 +38,20 @@ body {
 }
 
 #status {
-	background-color: #07080e;
+	background-color: #06070e;
+	background-image: url("title.png");
+	background-position: center top;
+	background-repeat: no-repeat;
+	background-size: cover;
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
 	align-items: center;
-	visibility: hidden;
+	visibility: visible;
 }
 
 #status-splash {
-	max-height: 100%;
-	max-width: 100%;
-	margin: auto;
-}
-
-#status-splash.show-image--false {
-	display: none;
-}
-
-#status-splash.fullsize--true {
-	height: 100%;
-	width: 100%;
-	object-fit: contain;
-}
-
-#status-splash.use-filter--false {
-	image-rendering: pixelated;
+	display: none !important;
 }
 
 #status-progress, #status-notice {
@@ -71,9 +59,14 @@ body {
 }
 
 #status-progress {
-	bottom: 10%;
-	width: 50%;
+	bottom: 22px;
+	width: 28%;
+	height: 3px;
 	margin: 0 auto;
+	border: none;
+	border-radius: 2px;
+	accent-color: #f0d69c;
+	z-index: 2;
 }
 
 #status-notice {
@@ -92,7 +85,7 @@ body {
 		</style>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
-<style>body{background:#07080e}#status-progress{accent-color:#f0d69c;height:3px;border:none}</style>
+
 	</head>
 	<body>
 		<canvas id="canvas">
@@ -111,7 +104,7 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1405716,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1405876,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 

@@ -18,8 +18,10 @@ void fragment() {
 	vec2 uv = UV;
 	float t = smoothstep(0.0, 0.9, uv.y);
 	vec3 col = mix(sky_top.rgb, sky_bottom.rgb, t);
+	// UV is 0–1 on both axes, so a disc drawn in UV is an oval on a
+	// tall window. Scale X into the same pixel space as Y.
 	vec2 m = uv - moon_center;
-	m.x *= 0.9;
+	m.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
 	float md = length(m);
 	float halo = smoothstep(moon_radius * 8.0, moon_radius, md);
 	col += glow_color.rgb * halo * 0.50;
