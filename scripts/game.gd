@@ -109,6 +109,10 @@ var bits: Array = []
 var waves: Array = []
 var pool: Array = []
 var ribbons: Array[Line2D] = []
+var hold_rings: Array[Sprite2D] = []
+var hold_ring_glows: Array[Sprite2D] = []
+var hold_ends: Array[Sprite2D] = []
+var hold_end_glows: Array[Sprite2D] = []
 var motes: Array = []
 var next_corner_id := -1
 var act_now: Dictionary = {}
@@ -118,6 +122,7 @@ var shot_frame := 0
 var shot_dir := "/tmp/hibana-shots"
 var _aim: RunModel.Platform = null
 
+var stone_shader: Shader
 var font_bold: Font
 var font_med: Font
 var font_title: Font
@@ -126,6 +131,8 @@ var spark_tex: Texture2D
 var glow_tex: Texture2D
 var gem_tex: Texture2D
 var bomb_tex: Texture2D
+var hold_ring_tex: Texture2D
+var hold_end_tex: Texture2D
 var mote_tex: Texture2D
 var ring_tex: Texture2D
 var arch_tex: Array[Texture2D] = []
@@ -673,6 +680,9 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 	top.scale = Vector2(s, s)
 	base.modulate = Color(1, 1, 1, fade)
 	top.modulate = Color(1, 1, 1, fade * blend)
+	# The white highlight reads as a reward. A hold line is a hazard, so the stone stays quiet.
+	var quiet := 1.0 if p.line_id != 0 else 0.0
+	(base.material as ShaderMaterial).set_shader_parameter("quiet", quiet)
 	var shadow: Sprite2D = view["shadow"]
 	shadow.scale = Vector2(s * 1.25, s * 0.62)
 	shadow.position = Vector2(0, 16.0 * cam_zoom)
@@ -929,6 +939,7 @@ func _update_ribbons() -> void:
 			continue
 		var held := model.line_hold == int(id)
 		var pulse := 0.82 + 0.18 * sin(time * 4.2 + float(id))
+		_place_hold_cues(used >> 1, slots, held, pulse)
 		var bloom := ribbons[used]
 		bloom.points = pts
 		bloom.width = (48.0 if held else 38.0) * cam_zoom * pulse
@@ -943,6 +954,80 @@ func _update_ribbons() -> void:
 	for j in range(used, ribbons.size()):
 		ribbons[j].visible = false
 		ribbons[j].clear_points()
+	for j in range(used >> 1, hold_rings.size()):
+		hold_rings[j].visible = false
+		hold_ring_glows[j].visible = false
+		hold_ends[j].visible = false
+		hold_end_glows[j].visible = false
+
+
+## A ring where the hold starts, a stroke where it ends.
+func _place_hold_cues(slot: int, stones: Array, held: bool, pulse: float) -> void:
+	if slot >= hold_rings.size():
+		return
+	var start: RunModel.Platform = stones[0]
+	var mid: RunModel.Platform = stones[1]
+	var end: RunModel.Platform = stones[2]
+	var lift := Vector2(0, -4.0 * cam_zoom)
+	if start != null and start.i >= model.next_index - 1:
+		var at := _project(start.x, start.z) + lift
+		var fade := _ahead_fade(start.z, at.y)
+		var breathe := 0.96 + 0.06 * pulse
+		if not held:
+			breathe = 1.02 + 0.08 * pulse
+		_show_cue(hold_ring_glows[slot], hold_rings[slot], at, 0.0, Vector2.ONE * 0.38 * cam_zoom * breathe, fade)
+	else:
+		hold_rings[slot].visible = false
+		hold_ring_glows[slot].visible = false
+	if end != null and end.i >= model.next_index - 1:
+		var at := _project(end.x, end.z) + lift
+		var prev: RunModel.Platform = mid if mid != null else start
+		var dir := Vector2.RIGHT
+		if prev != null:
+			dir = at - (_project(prev.x, prev.z) + lift)
+		if dir.length_squared() < 4.0:
+			dir = Vector2.RIGHT
+		at += dir.normalized() * 7.0 * cam_zoom
+		var fade := _ahead_fade(end.z, at.y)
+		if held:
+			fade = maxf(fade, 0.85)
+		var breathe := 1.0 + (0.08 if held else 0.04) * pulse
+		# Local X is the stroke. Turn it across the path so it reads as the release.
+		_show_cue(hold_end_glows[slot], hold_ends[slot], at, dir.angle() + PI * 0.5, Vector2(0.74, 0.26) * cam_zoom * breathe, fade)
+		hold_end_glows[slot].scale = Vector2(0.7, 0.18) * cam_zoom * breathe
+		hold_end_glows[slot].modulate.a *= 0.4
+	else:
+		hold_ends[slot].visible = false
+		hold_end_glows[slot].visible = false
+
+
+func _ahead_fade(z: float, screen_y: float) -> float:
+	var ahead := z - model.pz
+	var fade := 1.0
+	if ahead > 7.2:
+		fade = clampf(1.0 - (ahead - 7.2) / 3.4, 0.0, 1.0)
+	elif ahead < -0.5:
+		fade = clampf((ahead + 1.6) / 1.1, 0.0, 1.0)
+	var limit := get_viewport_rect().size.y * _sky_cutoff()
+	if screen_y < limit + 54.0:
+		fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+	return fade
+
+
+func _show_cue(glow: Sprite2D, mark: Sprite2D, at: Vector2, rot: float, scale: Vector2, fade: float) -> void:
+	var on := fade > 0.04
+	glow.visible = on
+	mark.visible = on
+	if not on:
+		return
+	glow.position = at
+	mark.position = at
+	glow.rotation = rot
+	mark.rotation = rot
+	glow.scale = scale * 1.45
+	mark.scale = scale
+	glow.modulate = Color(1.0, 0.14, 0.04, fade * 0.8)
+	mark.modulate = Color(1, 1, 1, fade)
 
 
 func _trace(dt: float) -> void:
@@ -1355,8 +1440,11 @@ func _load_textures() -> void:
 		tile_tex.append(load("res://assets/sprites/tile_%s.png" % name))
 	spark_tex = load("res://assets/sprites/spark.png")
 	glow_tex = load("res://assets/sprites/glow.png")
+	stone_shader = load("res://shaders/stone.gdshader")
 	gem_tex = load("res://assets/sprites/gem.png")
 	bomb_tex = load("res://assets/sprites/bomb.png")
+	hold_ring_tex = load("res://assets/sprites/hold_ring.png")
+	hold_end_tex = load("res://assets/sprites/hold_end.png")
 	mote_tex = load("res://assets/sprites/mote.png")
 	ring_tex = load("res://assets/sprites/ring.png")
 	for name in ["night", "tide", "storm", "ember"]:
@@ -1445,6 +1533,19 @@ func _build_world() -> void:
 		add_child(ribbon)
 		ribbons.append(ribbon)
 	for _i in 4:
+		var ring_glow := _make_cue_glow()
+		var ring := _make_cue_mark(hold_ring_tex)
+		var end_glow := _make_cue_glow()
+		var end_mark := _make_cue_mark(hold_end_tex)
+		add_child(ring_glow)
+		add_child(ring)
+		add_child(end_glow)
+		add_child(end_mark)
+		hold_ring_glows.append(ring_glow)
+		hold_rings.append(ring)
+		hold_end_glows.append(end_glow)
+		hold_ends.append(end_mark)
+	for _i in 4:
 		var ring := Sprite2D.new()
 		ring.texture = ring_tex
 		ring.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -1495,6 +1596,9 @@ func _make_tile() -> Dictionary:
 	var base := Sprite2D.new()
 	base.texture = tile_tex[0]
 	base.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var stone_mat := ShaderMaterial.new()
+	stone_mat.shader = stone_shader
+	base.material = stone_mat
 	root.add_child(base)
 	var top := Sprite2D.new()
 	top.texture = tile_tex[1]
@@ -1535,6 +1639,25 @@ func _make_tile() -> Dictionary:
 	root.add_child(bomb)
 	root.visible = false
 	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb_glow": bomb_glow, "bomb": bomb}
+
+
+func _make_cue_glow() -> Sprite2D:
+	var glow := Sprite2D.new()
+	glow.texture = glow_tex
+	glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	glow.visible = false
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	glow.material = mat
+	return glow
+
+
+func _make_cue_mark(tex: Texture2D) -> Sprite2D:
+	var mark := Sprite2D.new()
+	mark.texture = tex
+	mark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	mark.visible = false
+	return mark
 
 
 func _make_ribbon(additive: bool) -> Line2D:
