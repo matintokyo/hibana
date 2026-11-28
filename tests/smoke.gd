@@ -145,15 +145,9 @@ func _music() -> void:
 	_expect(a.bar_count() == 7 and a.bar_length() == 16, "seven bars of 16 steps")
 	_expect(a.drums_at(0, 0) != a.drums_at(0, 1), "gate 1 and gate 2 differ")
 	_expect((a.drums_at(0, 0) & 1) != 0, "first stone of gate 1 is a kick")
-	_expect((a.drums_at(4, 2) & 1) != 0 and (a.drums_at(4, 2) & 8) != 0, "third gate backbeat is kick and clap")
-	_expect(a.bass_at(0, 0) == 0.0 and a.bass_at(2, 0) > 0.0, "bass pumps on the offbeat")
-	_expect(a.bass_at(2, 1, 0) != a.bass_at(7, 1, 0), "the bass answers with the fifth")
-	_expect(a.bass_at(2, 0, 0) != a.bass_at(2, 0, 1), "the chord changes on the next bar")
-	_expect(a.arp_at(0, 0, 0) > 0.0 and a.arp_at(2, 0, 0) == 0.0, "arp sits on the beat")
-	_expect(a.lead_at(2, 0) == 0.0 and a.lead_at(2, 1, 0) > 0.0, "lead enters on the second gate")
-	_expect(a.lead_at(2, 1, 0) != a.lead_at(2, 1, 1), "lead follows the chord")
-	_expect(a.pad_gain(0) == 0.0 and a.pad_gain(1) > 0.0, "pad swells in after the intro")
-	_expect(not a.stab_at(4, 1) and a.stab_at(4, 2), "chord stab arrives with the third gate")
+	_expect((a.drums_at(4, 2) & 1) != 0 and (a.drums_at(4, 2) & 8) != 0, "clap bar step 4 is kick and clap")
+	_expect(a.bass_at(0, 0) > 0.0 and a.bass_at(2, 0) > a.bass_at(0, 0), "bass sits on the kick and higher on the offbeat")
+	_expect(a.bass_at(0, 1) != a.bass_at(8, 1), "second gate's bass moves")
 	_expect(a.variation_for(6) == 0 and a.variation_for(7) != 0, "the pattern changes again after the last speed")
 	a.mood = "title"
 	a.enabled = true
@@ -162,11 +156,10 @@ func _music() -> void:
 	a._run_title(1.0)
 	_expect(a._title_step == first_step + 1, "a long frame does not dump extra beats")
 	a._bass_amp = 0.4
-	a._pad_amp = 0.2
-	a._pending.append({"wait": 1.0, "f": 100.0, "dur": 0.1, "g": 0.1, "slide": 0.0, "harm": 0.0, "curve": 1.0})
+	a._pending.append({"wait": 1.0, "f": 100.0, "dur": 0.1, "g": 0.1, "slide": 0.0})
 	a.begin_run()
 	_expect(a.mood == "play" and a._pending.is_empty(), "the run cuts the menu notes")
-	_expect(a._pad_amp == 0.0 and a._bass_amp == 0.0 and not a._title_live, "the menu tone is gone at the downbeat")
+	_expect(not a._title_live and is_equal_approx(a._bass_amp, 0.10), "the run opens on the downbeat bass")
 	var kick := false
 	for v in a._voices:
 		if str(v.kind) == "tone" and absf(float(v.f) - 156.0) < 1.0:
