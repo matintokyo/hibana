@@ -686,9 +686,11 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		telegraph = maxf(telegraph, 0.55 + 0.25 * sin(time * 3.2))
 	if p.bomb and p.i >= model.next_index:
 		telegraph = maxf(telegraph, 0.82 + 0.18 * sin(time * 4.2 + float(p.i)))
+	if p.line_id != 0 and p.i >= model.next_index:
+		telegraph = maxf(telegraph, 0.78 + 0.18 * sin(time * 3.6 + float(p.i)))
 	var hot := float(ignite.get(p.i, 0.0))
 	var glow_a := clampf(telegraph + hot * 0.85, 0.0, 1.0) * fade
-	if p.bomb and p.i >= model.next_index and ahead > 0.0:
+	if (p.bomb or p.line_id != 0) and p.i >= model.next_index and ahead > 0.0:
 		var lift := 1.0
 		if screen_y < limit + 54.0:
 			lift = clampf((screen_y - limit) / 54.0, 0.0, 1.0)
@@ -699,8 +701,17 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		edge = Color("FFD0A4")
 	if p.bomb and p.i >= model.next_index:
 		edge = Color("FF3B2A")
+	elif p.line_id != 0 and p.i >= model.next_index:
+		edge = Color("F6E7C2")
 	glow.modulate = Color(edge.r, edge.g, edge.b, glow_a)
-	var gs := (0.95 if p.bomb and p.i >= model.next_index else 0.85 if p.lantern else 0.62) * cam_zoom * (1.0 + hot * 0.25)
+	var glow_scale := 0.62
+	if p.lantern:
+		glow_scale = 0.85
+	if p.bomb and p.i >= model.next_index:
+		glow_scale = 0.95
+	elif p.line_id != 0 and p.i >= model.next_index:
+		glow_scale = 0.9
+	var gs := glow_scale * cam_zoom * (1.0 + hot * 0.25)
 	glow.scale = Vector2(gs, gs * 0.72)
 	glow.position = Vector2(0, -2.0)
 	var gem: Sprite2D = view["gem"]
@@ -874,8 +885,8 @@ func _update_coach() -> void:
 				stone = line
 				mark = "HOLD"
 	var show := stone != null
-	# The bomb itself marks its stone. A ring on the takeoff reads as a second bomb.
-	coach_ring.visible = show and mark != "JUMP"
+	# The bomb and the light line mark themselves. A ring beside them reads as another target.
+	coach_ring.visible = show and mark == "TAP"
 	coach_label.visible = show
 	if not show:
 		return
@@ -912,17 +923,22 @@ func _update_ribbons() -> void:
 			if slot == null:
 				continue
 			var s: RunModel.Platform = slot
-			pts.append(_project(s.x, s.z) + Vector2(0, -12.0 * cam_zoom))
-		if pts.size() < 2:
+			pts.append(_project(s.x, s.z) + Vector2(0, -4.0 * cam_zoom))
+		if pts.size() < 2 or used + 1 >= ribbons.size():
 			continue
-		var line := ribbons[used]
-		line.points = pts
 		var held := model.line_hold == int(id)
-		var pulse := 0.72 + 0.28 * sin(time * 3.2 + float(id))
-		line.width = (8.5 if held else 6.0) * cam_zoom
-		line.modulate = Color(0.90, 0.95, 1.0, 1.0 if held else pulse)
-		line.visible = true
-		used += 1
+		var pulse := 0.78 + 0.22 * sin(time * 4.0 + float(id))
+		var bloom := ribbons[used]
+		bloom.points = pts
+		bloom.width = (26.0 if held else 20.0) * cam_zoom * pulse
+		bloom.modulate = Color(1.0, 0.9, 0.62, 0.95 if held else 0.82)
+		bloom.visible = true
+		var core := ribbons[used + 1]
+		core.points = pts
+		core.width = (7.5 if held else 5.5) * cam_zoom
+		core.modulate = Color(1.0, 0.98, 0.92, 1.0)
+		core.visible = true
+		used += 2
 	for j in range(used, ribbons.size()):
 		ribbons[j].visible = false
 		ribbons[j].clear_points()
@@ -1423,7 +1439,7 @@ func _build_world() -> void:
 	add_child(trail)
 	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))
 	add_child(trail_core)
-	for _i in 4:
+	for _i in 8:
 		var ribbon := _make_ribbon()
 		add_child(ribbon)
 		ribbons.append(ribbon)
@@ -1532,9 +1548,9 @@ func _make_ribbon() -> Line2D:
 	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	line.material = mat
 	var grad := Gradient.new()
-	grad.set_color(0, Color(0.62, 0.78, 1.0, 0.15))
-	grad.add_point(0.5, Color(0.94, 0.97, 1.0, 0.95))
-	grad.set_color(1, Color(1.0, 0.94, 0.82, 0.2))
+	grad.set_color(0, Color(1.0, 0.86, 0.55, 0.95))
+	grad.add_point(0.5, Color(1.0, 0.98, 0.9, 1.0))
+	grad.set_color(1, Color(1.0, 0.9, 0.62, 0.95))
 	line.gradient = grad
 	return line
 
