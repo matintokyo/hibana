@@ -47,6 +47,12 @@ var _pending: Array = []
 var _bass_hz := 110.0
 var _bass_amp := 0.0
 var _bass_phase := 0.0
+## A glass tone that stays up for the whole light line, then yields to line_clear.
+var _line_on := false
+var _line_amp := 0.0
+var _line_phase := 0.0
+var _line_fifth := 0.0
+var _line_trem := 0.0
 var _title_clock := 0.0
 var _title_step := 0
 var _title_live := false
@@ -124,6 +130,8 @@ func _cut() -> void:
 	_voices.clear()
 	_pending.clear()
 	_bass_amp = 0.0
+	_line_on = false
+	_line_amp = 0.0
 	_title_live = false
 	_title_clock = 0.0
 	_title_step = 0
@@ -269,7 +277,17 @@ func hop() -> void:
 	_tone(988.0, 0.055, 0.07, 240.0)
 
 
+## The light line. A tone holds from the press until the line resolves or breaks.
+func line_begin() -> void:
+	_line_on = true
+
+
+func line_end() -> void:
+	_line_on = false
+
+
 func line_clear() -> void:
+	line_end()
 	_tone(740.0, 0.16, 0.065, -28.0)
 	_tone(1174.0, 0.18, 0.04, -14.0)
 
@@ -281,6 +299,7 @@ func lantern() -> void:
 
 func die() -> void:
 	_bass_amp = 0.0
+	line_end()
 	_tone(360.0, 0.42, 0.18, -700.0)
 	_noise(0.38, 0.16)
 
@@ -341,14 +360,29 @@ func _fill(dt: float) -> void:
 	var w := TAU * _bass_hz * step
 	var amp := _bass_amp
 	var voiced := not _voices.is_empty()
+	# About 30 ms in, 20 ms out, so the success notes take the ending.
+	var line_target := 1.0 if (_line_on and mood == "play") else 0.0
+	var line_glide := exp(-34.0 * step)
 	for _i in frames:
 		_bass_phase += w
 		var s := sin(_bass_phase) * amp + sin(_bass_phase * 2.0) * amp * 0.32
+		_line_amp = line_target + (_line_amp - line_target) * line_glide
+		if _line_amp > 0.001:
+			s += _line_sample(step)
 		if voiced:
 			s += _voice_sample(step)
 		s = tanh(s * 1.35)
 		_playback.push_frame(Vector2(s, s))
 	_cull_voices()
+
+
+func _line_sample(step: float) -> float:
+	_line_trem += TAU * 5.5 * step
+	_line_phase += TAU * 659.25 * step
+	_line_fifth += TAU * 988.0 * step
+	var trem := 0.8 + 0.2 * sin(_line_trem)
+	var g := _line_amp * trem
+	return sin(_line_phase) * g * 0.062 + sin(_line_fifth) * g * 0.028
 
 
 func _voice_sample(step: float) -> float:

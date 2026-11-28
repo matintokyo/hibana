@@ -467,6 +467,18 @@ func _music() -> void:
 		if str(v.kind) == "tone" and absf(float(v.f) - 156.0) < 1.0:
 			kick = true
 	_expect(kick, "the run opens on the kick")
+	a.line_begin()
+	_expect(a._line_on, "a hold line starts its tone")
+	a.line_clear()
+	_expect(not a._line_on, "the clear note ends the hold tone")
+	var clear := false
+	for v2 in a._voices:
+		if str(v2.kind) == "tone" and absf(float(v2.f) - 740.0) < 1.0:
+			clear = true
+	_expect(clear, "the line ends on its success note")
+	a.line_begin()
+	a.die()
+	_expect(not a._line_on, "dying cuts the hold tone")
 
 
 func _expect(cond: bool, msg: String) -> void:

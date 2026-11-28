@@ -40,7 +40,7 @@ Tap, click, or Space works the same as in the desktop build. The first tap also 
 
 The first bend is marked **TAP** until you clear one. After that, the path itself is the tell: veer as you reach the corner stone.
 
-A bomb sits on a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. A light line runs along three stones: press on the first and hold until the last. Missing either one ends the run. The first bomb is marked **JUMP**, and the first line **HOLD**, once each.
+A bomb sits on a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. A light line runs along three stones: press on the first and hold until the last. A tone stays with that hold and gives way to the clear note at the end. Missing either one ends the run. The first bomb is marked **JUMP**, and the first line **HOLD**, once each.
 
 ## Scoring
 

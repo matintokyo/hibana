@@ -314,6 +314,7 @@ func _try_action() -> void:
 		spark_stretch = 0.18
 	elif kind == "line":
 		spark_stretch = 0.08
+		audio.line_begin()
 
 
 func _on_sound_pressed() -> void:
