@@ -89,6 +89,8 @@ var tap_frame := -1
 var best := 0
 var sound_on := true
 var taught := false
+var taught_jump := false
+var taught_hold := false
 var runs := 0
 var final_score := 0
 var final_reason := ""
@@ -106,6 +108,7 @@ var trail_clock := 0.0
 var bits: Array = []
 var waves: Array = []
 var pool: Array = []
+var ribbons: Array[Line2D] = []
 var motes: Array = []
 var next_corner_id := -1
 var act_now: Dictionary = {}
@@ -122,6 +125,7 @@ var tile_tex: Array[Texture2D] = []
 var spark_tex: Texture2D
 var glow_tex: Texture2D
 var gem_tex: Texture2D
+var bomb_tex: Texture2D
 var mote_tex: Texture2D
 var ring_tex: Texture2D
 var arch_tex: Array[Texture2D] = []
@@ -222,6 +226,7 @@ func _process(dt: float) -> void:
 	_apply_act()
 	_update_backdrop()
 	_update_tiles()
+	_update_ribbons()
 	_update_arches()
 	_update_spark(dt)
 	_update_trail()
@@ -245,14 +250,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		if key.keycode == KEY_M:
 			_on_sound_pressed()
 			return
-	if not _is_tap(event):
+	var edge := _hold_edge(event)
+	if edge < 0:
+		return
+	get_viewport().set_input_as_handled()
+	if edge == 0:
+		if state == Phase.PLAY and model != null:
+			model.set_holding(false)
 		return
 	if tap_frame == Engine.get_process_frames():
-		get_viewport().set_input_as_handled()
 		return
 	tap_frame = Engine.get_process_frames()
-	get_viewport().set_input_as_handled()
-	_on_tap()
+	_on_press()
 
 
 func _notification(what: int) -> void:
@@ -260,30 +269,51 @@ func _notification(what: int) -> void:
 		state = Phase.PAUSED
 
 
-func _is_tap(event: InputEvent) -> bool:
+## 1 on the press, 0 on the release, -1 for anything else.
+func _hold_edge(event: InputEvent) -> int:
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
-		return mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT
+		if mouse.button_index != MOUSE_BUTTON_LEFT:
+			return -1
+		return 1 if mouse.pressed else 0
 	if event is InputEventScreenTouch:
-		return (event as InputEventScreenTouch).pressed
+		return 1 if (event as InputEventScreenTouch).pressed else 0
 	if event is InputEventKey:
 		var key := event as InputEventKey
-		if not key.pressed or key.echo:
-			return false
-		return key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_UP or key.keycode == KEY_W
-	return false
+		if key.echo:
+			return -1
+		if key.keycode != KEY_SPACE and key.keycode != KEY_ENTER and key.keycode != KEY_UP and key.keycode != KEY_W:
+			return -1
+		return 1 if key.pressed else 0
+	return -1
 
 
-func _on_tap() -> void:
+func _on_press() -> void:
 	match state:
 		Phase.TITLE, Phase.OVER:
 			_start_run()
 		Phase.PAUSED:
 			state = Phase.PLAY
 		Phase.PLAY:
-			_try_flip()
+			_try_action()
 		Phase.DYING:
 			pass
+
+
+func _try_action() -> void:
+	model.set_holding(true)
+	var kind := model.press()
+	if kind == "flip":
+		if flip_lock > 0.0:
+			model.cancel_flip()
+			return
+		flip_lock = 0.055
+		audio.tap()
+		spark_stretch = 0.1
+	elif kind == "hop":
+		spark_stretch = 0.18
+	elif kind == "line":
+		spark_stretch = 0.08
 
 
 func _on_sound_pressed() -> void:
@@ -300,15 +330,6 @@ func _start_run() -> void:
 	# Cut the menu phrase. The stone you are standing on is the downbeat.
 	audio.begin_run()
 	_write_save()
-
-
-func _try_flip() -> void:
-	if flip_lock > 0.0:
-		return
-	flip_lock = 0.055
-	model.flip()
-	audio.tap()
-	spark_stretch = 0.1
 
 
 func _consume(events: Array) -> void:
@@ -355,6 +376,18 @@ func _consume(events: Array) -> void:
 					_floater("+1000", at + Vector2(0, -78), GOLD, 34)
 					for i in GEM_COLORS.size():
 						_burst(at, 3, GEM_COLORS[i], 140.0)
+			"hop":
+				audio.hop()
+				spark_stretch = maxf(spark_stretch, 0.16)
+				if not taught_jump:
+					taught_jump = true
+					_write_save()
+			"line":
+				audio.line_clear()
+				score_punch = maxf(score_punch, 1.08)
+				if not taught_hold:
+					taught_hold = true
+					_write_save()
 			"lantern":
 				audio.lantern()
 				score_punch = maxf(score_punch, 1.14)
@@ -423,6 +456,9 @@ func _reveal() -> void:
 
 
 func _assist(dt: float) -> void:
+	model.clear_hazards()
+	if model.hopping:
+		return
 	if _aim == null or model.lat * _aim.exit > 0.0:
 		_aim = model.next_corner(model.pz - 0.25)
 	if _aim == null or model.lat * _aim.exit > 0.0:
@@ -436,7 +472,7 @@ func _shot_tick() -> void:
 	shot_frame += 1
 	if shot_frame == 24:
 		_grab("title")
-		_on_tap()
+		_on_press()
 	elif shot_frame == 360:
 		_grab("play")
 	elif shot_frame == 364 and state == Phase.PLAY:
@@ -681,6 +717,19 @@ func _bind_tile(view: Dictionary, p: RunModel.Platform, act: Dictionary, base_i:
 		gem_glow.position = gem_at
 		gem_glow.scale = Vector2.ONE * 0.72 * cam_zoom
 		gem_glow.modulate = Color(tint.r, tint.g, tint.b, 0.62 * gem_fade)
+	var bomb: Sprite2D = view["bomb"]
+	var show_bomb := p.bomb and p.i >= model.next_index
+	bomb.visible = show_bomb
+	if show_bomb:
+		var bob_b := sin(time * 3.1 + float(p.i)) * 1.6
+		bomb.position = Vector2(0, -18.0 * cam_zoom + bob_b)
+		bomb.scale = Vector2.ONE * 0.36 * cam_zoom
+		var bomb_fade := fade
+		if ahead > 0.0:
+			bomb_fade = 1.0
+			if screen_y < limit + 54.0:
+				bomb_fade *= clampf((screen_y - limit) / 54.0, 0.0, 1.0)
+		bomb.modulate = Color(1, 1, 1, bomb_fade)
 
 
 func _update_arches() -> void:
@@ -761,7 +810,8 @@ func _update_spark(dt: float) -> void:
 		halo.modulate = Color(1.0, 0.48, 0.18, 0.55 * fade)
 	else:
 		var bob := sin(time * 5.0) * 3.0 * cam_zoom
-		spark_draw = _project(model.px, model.pz) + Vector2(0, -14.0 * cam_zoom + bob)
+		var lift := model.hop_lift() * 52.0 * cam_zoom
+		spark_draw = _project(model.px, model.pz) + Vector2(0, -14.0 * cam_zoom + bob - lift)
 		var sc := 0.27 * cam_zoom
 		spark.scale = Vector2(sc * (1.0 + spark_stretch), sc * (1.0 - spark_stretch * 0.65))
 		spark.rotation = lerpf(spark.rotation, sin(time * 1.4) * 0.08, 1.0 - exp(-6.0 * dt))
@@ -771,23 +821,96 @@ func _update_spark(dt: float) -> void:
 	halo.position = spark_draw + Vector2(0, 2.0)
 	var hs := 0.62 * cam_zoom * (1.0 + spark_stretch)
 	halo.scale = Vector2(hs, hs)
-	var show_coach := (not taught) and state != Phase.DYING and state != Phase.PAUSED
-	var first: RunModel.Platform = null
-	for p in model.platforms:
-		if (p as RunModel.Platform).corner:
-			first = p
+	_update_coach()
+
+
+func _update_coach() -> void:
+	var mark := ""
+	var stone: RunModel.Platform = null
+	var start := maxi(0, model.next_index - 1)
+	if not taught and state != Phase.DYING and state != Phase.PAUSED:
+		for i in range(start, model.platforms.size()):
+			var corner: RunModel.Platform = model.platforms[i]
+			if corner.corner:
+				stone = corner
+				mark = "TAP"
+				break
+	elif state == Phase.PLAY:
+		var best := 9999.0
+		if not taught_jump:
+			for i in range(start, model.platforms.size()):
+				var bomb: RunModel.Platform = model.platforms[i]
+				if not bomb.bomb or bomb.i < 1:
+					continue
+				var ahead := bomb.z - model.pz
+				if ahead < -0.2 or ahead > 9.0 or ahead >= best:
+					continue
+				best = ahead
+				stone = model.platforms[bomb.i - 1]
+				mark = "JUMP"
+		if not taught_hold:
+			for i in range(start, model.platforms.size()):
+				var line: RunModel.Platform = model.platforms[i]
+				if line.line_id == 0 or line.line_at != 0:
+					continue
+				var ahead := line.z - model.pz
+				if ahead < -0.2 or ahead > 9.0 or ahead >= best:
+					continue
+				best = ahead
+				stone = line
+				mark = "HOLD"
+	var show := stone != null
+	coach_ring.visible = show
+	coach_label.visible = show
+	if not show:
+		return
+	if coach_label.text != mark:
+		coach_label.text = mark
+	var pos := _project(stone.x, stone.z)
+	var pulse := 0.5 + 0.5 * sin(time * 4.4)
+	coach_ring.position = pos
+	coach_ring.scale = Vector2.ONE * cam_zoom * (0.34 + pulse * 0.04)
+	coach_ring.modulate = Color(1.0, 0.9, 0.7, 0.28 + pulse * 0.35)
+	coach_label.position = pos + Vector2(-60.0, -92.0 * cam_zoom)
+	coach_label.size = Vector2(120, 32)
+	coach_label.modulate.a = 0.45 + pulse * 0.55
+
+
+func _update_ribbons() -> void:
+	var groups := {}
+	var first := maxi(0, model.next_index - 2)
+	var last := mini(model.platforms.size() - 1, model.next_index + 16)
+	for i in range(first, last + 1):
+		var p: RunModel.Platform = model.platforms[i]
+		if p.line_id == 0:
+			continue
+		if not groups.has(p.line_id):
+			groups[p.line_id] = [null, null, null]
+		(groups[p.line_id] as Array)[p.line_at] = p
+	var used := 0
+	for id in groups.keys():
+		if used >= ribbons.size():
 			break
-	show_coach = show_coach and first != null and first.i >= model.next_index
-	coach_ring.visible = show_coach
-	coach_label.visible = show_coach
-	if show_coach:
-		var pos := _project(first.x, first.z)
-		var pulse := 0.5 + 0.5 * sin(time * 4.4)
-		coach_ring.position = pos
-		coach_ring.scale = Vector2.ONE * cam_zoom * (0.34 + pulse * 0.04)
-		coach_ring.modulate = Color(1.0, 0.9, 0.7, 0.28 + pulse * 0.35)
-		coach_label.position = pos + Vector2(-46, -92.0 * cam_zoom)
-		coach_label.modulate.a = 0.45 + pulse * 0.55
+		var slots: Array = groups[id]
+		var pts := PackedVector2Array()
+		for slot in slots:
+			if slot == null:
+				continue
+			var s: RunModel.Platform = slot
+			pts.append(_project(s.x, s.z) + Vector2(0, -12.0 * cam_zoom))
+		if pts.size() < 2:
+			continue
+		var line := ribbons[used]
+		line.points = pts
+		var held := model.line_hold == int(id)
+		var pulse := 0.72 + 0.28 * sin(time * 3.2 + float(id))
+		line.width = (8.5 if held else 6.0) * cam_zoom
+		line.modulate = Color(0.90, 0.95, 1.0, 1.0 if held else pulse)
+		line.visible = true
+		used += 1
+	for j in range(used, ribbons.size()):
+		ribbons[j].visible = false
+		ribbons[j].clear_points()
 
 
 func _trace(dt: float) -> void:
@@ -1039,6 +1162,10 @@ func _reason_copy(reason: String) -> String:
 			return "Too soon"
 		"late":
 			return "Too late"
+		"bomb":
+			return "The bomb"
+		"line":
+			return "Let go"
 		_:
 			return "Off the edge"
 
@@ -1167,6 +1294,8 @@ func _load_save() -> void:
 	best = int(cfg.get_value("save", "best", 0))
 	sound_on = bool(cfg.get_value("save", "sound", true))
 	taught = bool(cfg.get_value("save", "taught", false))
+	taught_jump = bool(cfg.get_value("save", "taught_jump", false))
+	taught_hold = bool(cfg.get_value("save", "taught_hold", false))
 	runs = int(cfg.get_value("save", "runs", 0))
 
 
@@ -1175,6 +1304,8 @@ func _write_save() -> void:
 	cfg.set_value("save", "best", best)
 	cfg.set_value("save", "sound", sound_on)
 	cfg.set_value("save", "taught", taught)
+	cfg.set_value("save", "taught_jump", taught_jump)
+	cfg.set_value("save", "taught_hold", taught_hold)
 	cfg.set_value("save", "runs", runs)
 	cfg.save("user://hibana.cfg")
 
@@ -1193,6 +1324,7 @@ func _load_textures() -> void:
 	spark_tex = load("res://assets/sprites/spark.png")
 	glow_tex = load("res://assets/sprites/glow.png")
 	gem_tex = load("res://assets/sprites/gem.png")
+	bomb_tex = load("res://assets/sprites/bomb.png")
 	mote_tex = load("res://assets/sprites/mote.png")
 	ring_tex = load("res://assets/sprites/ring.png")
 	for name in ["night", "tide", "storm", "ember"]:
@@ -1277,6 +1409,10 @@ func _build_world() -> void:
 	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))
 	add_child(trail_core)
 	for _i in 4:
+		var ribbon := _make_ribbon()
+		add_child(ribbon)
+		ribbons.append(ribbon)
+	for _i in 4:
 		var ring := Sprite2D.new()
 		ring.texture = ring_tex
 		ring.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -1352,8 +1488,32 @@ func _make_tile() -> Dictionary:
 	gem.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	gem.visible = false
 	root.add_child(gem)
+	var bomb := Sprite2D.new()
+	bomb.texture = bomb_tex
+	bomb.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	bomb.visible = false
+	root.add_child(bomb)
 	root.visible = false
-	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem}
+	return {"root": root, "shadow": shadow, "base": base, "top": top, "glow": glow, "gem_glow": gem_glow, "gem": gem, "bomb": bomb}
+
+
+func _make_ribbon() -> Line2D:
+	var line := Line2D.new()
+	line.joint_mode = Line2D.LINE_JOINT_ROUND
+	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	line.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	line.width = 7.0
+	line.visible = false
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	line.material = mat
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.62, 0.78, 1.0, 0.15))
+	grad.add_point(0.5, Color(0.94, 0.97, 1.0, 0.95))
+	grad.set_color(1, Color(1.0, 0.94, 0.82, 0.2))
+	line.gradient = grad
+	return line
 
 
 func _make_line(tail: Color, mid: Color, head: Color) -> Line2D:
@@ -1402,6 +1562,7 @@ func _build_hud() -> void:
 	hud_best = _label("", font_med, 16, MUTED, 0)
 	hud_combo = _label("", font_bold, 22, GOLD, 0)
 	coach_label = _label("TAP", font_bold, 20, GOLD, 6)
+	coach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	over_reason = _label("", font_med, 20, ROSE, 0)
 	over_new = _label("NEW BEST", font_bold, 16, GOLD, 0)
 	over_score = _label("0", font_bold, 96, CREAM, 12)

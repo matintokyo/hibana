@@ -1,6 +1,6 @@
 # Hibana
 
-A one-tap arcade game. A spark races along a chain of stones over a night sea. Tap to veer at each bend. Miss, and it goes out.
+A one-tap arcade game. A spark races along a chain of stones over a night sea. Tap to veer at each bend. Hop the bombs, and hold through the lines of light. Miss, and it goes out.
 
 The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one. Your best score is kept on this machine.
 
@@ -34,11 +34,13 @@ Tap, click, or Space works the same as in the desktop build. The first tap also 
 
 | Input | Action |
 | --- | --- |
-| Tap, click, or Space | Veer. On the title and the result screen, this starts the next run. |
+| Tap, click, or Space | Veer at a bend. Tap the stone before a bomb to hop it. Hold across a light line. On the title and the result screen, this starts the next run. |
 | Esc | Pause while you are running |
 | M, or the speaker | Mute |
 
 The first bend is marked **TAP** until you clear one. After that, the path itself is the tell: veer as you reach the corner stone.
+
+A bomb sits on a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. A light line runs along three stones: press on the first and hold until the last. Missing either one ends the run. The first bomb is marked **JUMP**, and the first line **HOLD**, once each.
 
 ## Scoring
 

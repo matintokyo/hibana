@@ -56,10 +56,23 @@ var _recent_short: int = 0
 var _corner_count: int = 0
 var _scripted: Array[int] = [3, 3, 2]
 var _fork_at: int = FORK_FIRST
+var _leg_start: int = 0
+var _line_serial: int = 1
 var _flip_x: float = 0.0
 var _flip_z: float = 0.0
 var _flip_valid: bool = false
+var _pending_death: String = ""
 var _gate_at_stone: Dictionary = {}
+## True while a hop is carrying the spark over a bomb.
+var hopping: bool = false
+var hop_from_z: float = 0.0
+var hop_to_z: float = 0.0
+var hop_bomb_i: int = -1
+## Finger, mouse, or key is down.
+var holding: bool = false
+## The light line currently being held. 0 means none.
+var line_hold: int = 0
+var line_end_z: float = -1.0
 
 
 class Platform:
@@ -73,6 +86,12 @@ class Platform:
 	var lantern: bool = false
 	var gem: bool = false
 	var gem_color: int = -1
+	## A stone you must hop. The tap happens on the stone before it.
+	var bomb: bool = false
+	## 0 means this stone is not part of a light line.
+	var line_id: int = 0
+	## 0 start, 1 middle, 2 end. Only meaningful when line_id is set.
+	var line_at: int = 0
 	## The other arm at this same beat. Null on the shared stones and on the join.
 	var alt = null
 	## When set, this corner only counts if you arrived facing this way.
@@ -109,7 +128,17 @@ func setup(new_seed: int) -> void:
 	_recent_short = 0
 	_corner_count = 0
 	_fork_at = FORK_FIRST
+	_leg_start = 0
+	_line_serial = 1
 	_flip_valid = false
+	_pending_death = ""
+	hopping = false
+	hop_from_z = 0.0
+	hop_to_z = 0.0
+	hop_bomb_i = -1
+	holding = false
+	line_hold = 0
+	line_end_z = -1.0
 	seed_value = new_seed
 	_rng.seed = new_seed
 	_mark_gates()
@@ -117,12 +146,65 @@ func setup(new_seed: int) -> void:
 
 
 func flip() -> void:
-	if not alive:
+	if not alive or hopping:
 		return
 	lat = -lat
 	_flip_x = px
 	_flip_z = pz
 	_flip_valid = true
+
+
+## Undo a veer that landed inside the tap lock.
+func cancel_flip() -> void:
+	lat = -lat
+	_flip_valid = false
+
+
+func set_holding(down: bool) -> void:
+	holding = down
+	if down or not alive or line_hold == 0:
+		return
+	# Releasing on the last stone is safe. Earlier, the line breaks.
+	if pz < line_end_z - 0.50:
+		_pending_death = "line"
+
+
+## The press. A bomb ahead hops, a line under you starts a hold, anything else veers.
+func press() -> String:
+	if not alive or hopping:
+		return ""
+	_ensure(pz + 8.0)
+	if _try_hop():
+		return "hop"
+	if _try_line():
+		return "line"
+	flip()
+	return "flip"
+
+
+## How high the spark is over a bomb, 0 at the lips and 1 at the top.
+func hop_lift() -> float:
+	if not hopping or hop_to_z <= hop_from_z:
+		return 0.0
+	var u := clampf((pz - hop_from_z) / (hop_to_z - hop_from_z), 0.0, 1.0)
+	return sin(u * PI)
+
+
+## Bots use this. Players press and release themselves.
+func clear_hazards(allow_hop: bool = true, allow_line: bool = true) -> void:
+	if not alive:
+		return
+	_ensure(pz + 8.0)
+	if line_hold != 0 and pz >= line_end_z - 0.45:
+		set_holding(false)
+	if hopping:
+		return
+	if allow_hop and _bomb_window() != null:
+		press()
+		return
+	if allow_line and line_hold == 0 and _line_window() != null:
+		set_holding(true)
+		press()
 
 
 func step(dt: float) -> Array:
@@ -215,6 +297,14 @@ func _mark_gates() -> void:
 
 
 func _integrate(h: float, events: Array) -> void:
+	if _pending_death != "":
+		var why := _pending_death
+		_pending_death = ""
+		_die(events, why)
+		return
+	if line_hold != 0 and not holding and pz < line_end_z - 0.50:
+		_die(events, "line")
+		return
 	_ensure(pz + LOOKAHEAD)
 	run_time += h
 	speed = _speed_for(gate)
@@ -229,9 +319,26 @@ func _integrate(h: float, events: Array) -> void:
 		if p == null:
 			_die(events)
 			return
+		if p.bomb:
+			if hopping and hop_bomb_i == p.i:
+				events.append({"type": "hop", "x": p.x, "z": p.z})
+				next_index += 1
+				cleared = next_index - 1
+				continue
+			_die(events, "bomb")
+			return
+		if p.line_id != 0 and p.line_at > 0 and line_hold != p.line_id:
+			_die(events, "line")
+			return
+		var done := p.line_id != 0 and p.line_at == 2 and line_hold == p.line_id
 		_award(p, events)
+		if done:
+			events.append({"type": "line", "x": p.x, "z": p.z})
+			line_hold = 0
 		next_index += 1
 		cleared = next_index - 1
+	if hopping and pz >= hop_to_z:
+		hopping = false
 
 
 ## One at the start. Each perfect in a row adds one. A miss returns to one.
@@ -313,11 +420,11 @@ func _score_corner(p: Platform, events: Array) -> void:
 		combo = 0
 
 
-func _die(events: Array) -> void:
+func _die(events: Array, reason: String = "") -> void:
 	if not alive:
 		return
 	alive = false
-	death_reason = _classify()
+	death_reason = reason if reason != "" else _classify()
 	events.append({"type": "die", "reason": death_reason})
 
 
@@ -464,6 +571,7 @@ func _ensure(limit_z: float) -> void:
 					prev.exit = _glat
 			_left = _roll_leg()
 			_leg_i += 1
+			_leg_start = platforms.size()
 		if not platforms.is_empty():
 			_gx += _glat * SPACING
 			_gz += SPACING
@@ -483,6 +591,8 @@ func _ensure(limit_z: float) -> void:
 		p.gate_to = int(_gate_at_stone.get(p.i, 0))
 		platforms.append(p)
 		_left -= 1
+		if p.corner:
+			_maybe_hazard(p.i)
 
 
 func _fork_fits(start: int) -> bool:
@@ -557,7 +667,127 @@ func _place_fork() -> void:
 	_glat = h
 	_left = _roll_leg()
 	_leg_i += 1
+	_leg_start = platforms.size()
 	_fork_at = start + FORK_GAP
+
+
+func gate_of_stone(i: int) -> int:
+	var g := 0
+	while g < 80 and gate_stone(g + 1) <= i:
+		g += 1
+	return g
+
+
+func _hazard_chance(g: int) -> float:
+	return clampf(0.10 + float(g) * 0.08, 0.0, 0.60)
+
+
+## One hazard on a finished leg, and only where the hop or the hold can be survived.
+func _maybe_hazard(corner_i: int) -> void:
+	var straights := corner_i - _leg_start
+	if straights < 3:
+		return
+	var windows: Array[int] = []
+	for s in range(straights - 2):
+		var a := _leg_start + s
+		if _window_ok(a):
+			windows.append(a)
+	if windows.is_empty():
+		return
+	var g := gate_of_stone(windows[0] + 1)
+	if _rng.randf() > _hazard_chance(g):
+		return
+	var a: int = windows[_rng.randi_range(0, windows.size() - 1)]
+	if _rng.randf() < 0.5:
+		(platforms[a + 1] as Platform).bomb = true
+		return
+	var id := _line_serial
+	_line_serial += 1
+	for k in 3:
+		var stone: Platform = platforms[a + k]
+		stone.line_id = id
+		stone.line_at = k
+
+
+func _window_ok(a: int) -> bool:
+	if _blocked(a) or _blocked(a + 1) or _blocked(a + 2):
+		return false
+	var s0: Platform = platforms[a]
+	var s1: Platform = platforms[a + 1]
+	var s2: Platform = platforms[a + 2]
+	return is_equal_approx(s0.lat, s1.lat) and is_equal_approx(s1.lat, s2.lat)
+
+
+func _blocked(i: int) -> bool:
+	if i < 0 or i >= platforms.size():
+		return true
+	var p: Platform = platforms[i]
+	if p.corner or p.choice or p.bomb or p.line_id != 0:
+		return true
+	if p.gem or p.gem_color >= 0 or p.alt != null:
+		return true
+	if p.gate_to > 0 or _gate_at_stone.has(i):
+		return true
+	if not is_zero_approx(p.turn_from):
+		return true
+	if i == _fork_at - 1:
+		return true
+	if i >= _fork_at and i < _fork_at + FORK_LEN:
+		return true
+	return false
+
+
+func _bomb_window() -> Platform:
+	if platforms.is_empty():
+		return null
+	var i0 := maxi(0, int(floor(pz)) - 1)
+	var i1 := mini(platforms.size(), i0 + 6)
+	for j in range(i0, i1):
+		var p: Platform = platforms[j]
+		if not p.bomb or p.i <= 0:
+			continue
+		if pz >= p.z - 0.02:
+			continue
+		var takeoff: Platform = platforms[p.i - 1]
+		if _on_stone(takeoff, px, pz):
+			return p
+	return null
+
+
+func _line_window() -> Platform:
+	if line_hold != 0 or platforms.is_empty():
+		return null
+	var i0 := maxi(0, int(floor(pz)) - 1)
+	var i1 := mini(platforms.size(), i0 + 5)
+	for j in range(i0, i1):
+		var p: Platform = platforms[j]
+		if p.line_id == 0 or p.line_at != 0:
+			continue
+		if next_index > p.i + 1:
+			continue
+		if _on_stone(p, px, pz):
+			return p
+	return null
+
+
+func _try_hop() -> bool:
+	var bomb := _bomb_window()
+	if bomb == null or bomb.i + 1 >= platforms.size():
+		return false
+	hopping = true
+	hop_bomb_i = bomb.i
+	hop_from_z = pz
+	hop_to_z = (platforms[bomb.i + 1] as Platform).z
+	return true
+
+
+func _try_line() -> bool:
+	var start := _line_window()
+	if start == null or start.i + 2 >= platforms.size():
+		return false
+	line_hold = start.line_id
+	line_end_z = (platforms[start.i + 2] as Platform).z
+	return true
 
 
 func _roll_leg() -> int:
