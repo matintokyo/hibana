@@ -10,7 +10,7 @@ var mood: String = "title"
 
 var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
-var _mix_rate := 22050.0
+var _mix_rate := 11025.0
 var _voices: Array = []
 var _drone := 0.0
 var _drone_target := 0.35
@@ -42,7 +42,7 @@ func _ready() -> void:
 	add_child(_player)
 	var stream := AudioStreamGenerator.new()
 	stream.mix_rate = _mix_rate
-	stream.buffer_length = 0.12
+	stream.buffer_length = 0.05
 	_player.stream = stream
 	_player.play()
 	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
@@ -67,7 +67,11 @@ func _process(dt: float) -> void:
 			_pending.remove_at(i)
 		else:
 			i += 1
-	_fill()
+	var mute := not enabled
+	if _player.stream_paused != mute:
+		_player.stream_paused = mute
+	if not mute:
+		_fill()
 
 
 func tap() -> void:
@@ -151,33 +155,37 @@ func _noise(dur: float, gain: float) -> void:
 func _fill() -> void:
 	if _playback == null:
 		return
-	var frames := mini(_playback.get_frames_available(), 4096)
+	# A stalled frame must not turn into thousands of scripted samples.
+	var frames := mini(_playback.get_frames_available(), 420)
 	if frames <= 0:
 		return
 	var step := 1.0 / _mix_rate
-	for _i in frames:
-		var s := _sample(step)
-		_playback.push_frame(Vector2(s, s))
-	var kept: Array = []
-	for v in _voices:
-		var voice: Voice = v
-		if voice.t < voice.dur:
-			kept.append(voice)
-	_voices = kept
-
-
-func _sample(step: float) -> float:
-	_drone = lerpf(_drone, _drone_target, 1.0 - exp(-3.0 * step))
+	_drone = lerpf(_drone, _drone_target, 1.0 - exp(-3.0 * step * float(frames)))
 	var f1 := 108.0 + intensity * 22.0
-	_p1 += TAU * f1 * step
-	_p2 += TAU * f1 * 1.5 * step
-	_p3 += TAU * f1 * 2.003 * step
-	_trem += TAU * 0.09 * step
+	var w1 := TAU * f1 * step
+	var w2 := w1 * 1.5
+	var w3 := w1 * 2.003
+	var wt := TAU * 0.09 * step
+	var a1 := 0.028 * _drone
+	var a2 := 0.016 * _drone
+	var a3 := 0.010 * _drone * (0.25 + intensity)
+	var voiced := not _voices.is_empty()
+	for _i in frames:
+		_p1 += w1
+		_p2 += w2
+		_p3 += w3
+		_trem += wt
+		var s := sin(_p1) * a1 + sin(_p2) * a2 + sin(_p3) * a3
+		s *= 0.88 + 0.12 * sin(_trem)
+		if voiced:
+			s += _voice_sample(step)
+		s = tanh(s * 1.4)
+		_playback.push_frame(Vector2(s, s))
+	_cull_voices()
+
+
+func _voice_sample(step: float) -> float:
 	var s := 0.0
-	s += sin(_p1) * 0.028 * _drone
-	s += sin(_p2) * 0.016 * _drone
-	s += sin(_p3) * 0.010 * _drone * (0.25 + intensity)
-	s *= 0.88 + 0.12 * sin(_trem)
 	for v in _voices:
 		var voice: Voice = v
 		if voice.t >= voice.dur:
@@ -191,9 +199,23 @@ func _sample(step: float) -> float:
 			s += sin(voice.phase) * env * voice.g
 			voice.f = maxf(40.0, voice.f + voice.slide * step)
 		voice.t += step
-	if not enabled:
-		return 0.0
-	return tanh(s * 1.4)
+	return s
+
+
+func _cull_voices() -> void:
+	var alive := 0
+	for v in _voices:
+		var voice: Voice = v
+		if voice.t < voice.dur:
+			alive += 1
+	if alive == _voices.size():
+		return
+	var kept: Array = []
+	for v in _voices:
+		var voice: Voice = v
+		if voice.t < voice.dur:
+			kept.append(voice)
+	_voices = kept
 
 
 func _noise_sample() -> float:

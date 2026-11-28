@@ -94,6 +94,7 @@ var waves: Array = []
 var pool: Array = []
 var motes: Array = []
 var next_corner_id := -1
+var act_now: Dictionary = {}
 
 var shot := false
 var shot_frame := 0
@@ -113,7 +114,6 @@ var shadow_tex: Texture2D
 var ridge_far_tex: Texture2D
 var ridge_near_tex: Texture2D
 var mist_tex: Texture2D
-var grain_tex: Texture2D
 var kanji_tex: Texture2D
 var speaker_on: Texture2D
 var speaker_off: Texture2D
@@ -172,6 +172,10 @@ func _ready() -> void:
 	_load_save()
 	audio.enabled = sound_on
 	_apply_sound_icon()
+	# The page draws this small portrait view and the browser scales it.
+	# A full-window framebuffer, especially on a sharp display, is what hitches.
+	if OS.has_feature("web"):
+		Engine.max_fps = 60
 	model = RunModel.new()
 	model.setup(1)
 	_snap_camera()
@@ -193,6 +197,7 @@ func _process(dt: float) -> void:
 		_advance_death(dt)
 	if state != Phase.DYING:
 		_follow_camera(dt)
+	act_now = _act()
 	_apply_act()
 	_update_backdrop()
 	_update_tiles()
@@ -485,7 +490,7 @@ func _lerp_act(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 
 
 func _apply_act() -> void:
-	var act := _act()
+	var act := act_now
 	sky_mat.set_shader_parameter("sky_top", act["sky_top"])
 	sky_mat.set_shader_parameter("sky_bottom", act["sky_bottom"])
 	sky_mat.set_shader_parameter("moon_color", act["moon"])
@@ -493,12 +498,12 @@ func _apply_act() -> void:
 	var drift := 0.86 + sin(time * 0.05) * 0.008
 	sky_mat.set_shader_parameter("moon_center", Vector2(drift, 0.072))
 	sky_mat.set_shader_parameter("moon_radius", 0.019)
-	sky_mat.set_shader_parameter("grain_amt", 0.012)
+	sky_mat.set_shader_parameter("grain_amt", 0.008)
 
 
 func _update_backdrop() -> void:
 	var vp := get_viewport_rect().size
-	var act := _act()
+	var act := act_now
 	sky_rect.size = vp
 	_place_ridges(far_ridges, ridge_far_tex, vp.y * 0.50, 16.0, act["ridge_far"], vp.y * 0.24)
 	_place_ridges(near_ridges, ridge_near_tex, vp.y * 0.60, 30.0, act["ridge_near"], vp.y * 0.28)
@@ -535,7 +540,7 @@ func _place_ridges(sprites: Array[Sprite2D], tex: Texture2D, y: float, parallax:
 
 
 func _update_tiles() -> void:
-	var act := _act()
+	var act := act_now
 	var heat := _heat()
 	var base_i := mini(int(floor(heat)), tile_tex.size() - 2)
 	var blend := heat - float(base_i)
@@ -835,19 +840,27 @@ func _update_hud(dt: float) -> void:
 	kanji.size = Vector2(132, 64)
 	title_hint.modulate.a = 0.55 + 0.45 * (0.5 + 0.5 * sin(time * 2.4))
 	_place(title_hint, 0.0, vp.y - bottom - 78.0, vp.x, 36.0)
-	title_best.text = "BEST  %d" % best
+	var best_text := "BEST  %d" % best
+	if title_best.text != best_text:
+		title_best.text = best_text
 	_place(title_best, 0.0, vp.y - bottom - 118.0, vp.x, 28.0)
 	_place(hud_score, 0.0, top + 6.0, vp.x, 96.0)
-	hud_score.text = str(model.score if state != Phase.OVER else final_score)
-	if state == Phase.DYING:
-		hud_score.text = str(final_score)
+	var shown := final_score if state == Phase.DYING or state == Phase.OVER else model.score
+	var shown_text := str(shown)
+	if hud_score.text != shown_text:
+		hud_score.text = shown_text
 	hud_score.pivot_offset = hud_score.size * 0.5
 	hud_score.scale = Vector2.ONE * score_punch
 	var ahead := best > 0 and model.score > best and state == Phase.PLAY
-	hud_score.label_settings.font_color = GOLD if ahead else CREAM
-	hud_best.text = "BEST  %d" % best
+	var score_color := GOLD if ahead else CREAM
+	if hud_score.label_settings.font_color != score_color:
+		hud_score.label_settings.font_color = score_color
+	if hud_best.text != best_text:
+		hud_best.text = best_text
 	_place(hud_best, 0.0, top + 96.0, vp.x, 28.0)
-	hud_combo.text = "×%d" % model.combo
+	var combo_text := "×%d" % model.combo
+	if hud_combo.text != combo_text:
+		hud_combo.text = combo_text
 	_place(hud_combo, 0.0, top + (124.0 if best > 0 else 98.0), vp.x, 30.0)
 	var y := vp.y * 0.60
 	over_reason.text = _reason_copy(final_reason)
@@ -981,7 +994,6 @@ func _load_textures() -> void:
 	ridge_far_tex = load("res://assets/sprites/ridge_far.png")
 	ridge_near_tex = load("res://assets/sprites/ridge_near.png")
 	mist_tex = load("res://assets/sprites/mist.png")
-	grain_tex = load("res://assets/sprites/grain.png")
 	kanji_tex = load("res://assets/sprites/kanji.png")
 	speaker_on = load("res://assets/sprites/speaker_on.png")
 	speaker_off = load("res://assets/sprites/speaker_off.png")
@@ -1002,7 +1014,6 @@ func _build_sky() -> void:
 	sky_rect.color = Color("07080E")
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
-	sky_mat.set_shader_parameter("grain", grain_tex)
 	sky_rect.material = sky_mat
 	layer.add_child(sky_rect)
 	var world := Node2D.new()

@@ -6,11 +6,12 @@ uniform vec4 moon_color : source_color = vec4(0.96, 0.93, 0.89, 1.0);
 uniform vec4 glow_color : source_color = vec4(0.47, 0.59, 0.84, 1.0);
 uniform vec2 moon_center = vec2(0.86, 0.075);
 uniform float moon_radius = 0.020;
-uniform float grain_amt = 0.012;
-uniform sampler2D grain;
+uniform float grain_amt = 0.008;
 
 float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
 }
 
 void fragment() {
@@ -24,16 +25,18 @@ void fragment() {
 	col += glow_color.rgb * halo * 0.50;
 	float disc = smoothstep(moon_radius, moon_radius * 0.72, md);
 	col = mix(col, moon_color.rgb, disc * 0.95);
-	vec2 grid = uv * vec2(48.0, 86.0);
-	vec2 cell = floor(grid);
-	vec2 f = fract(grid) - vec2(0.5);
-	float h = hash(cell);
-	if (h > 0.986 && uv.y < 0.52) {
-		float tw = 0.65 + 0.35 * sin(TIME * (1.1 + h * 4.0) + h * 40.0);
-		float star = smoothstep(0.07 + h * 0.04, 0.0, length(f));
-		col += vec3(0.88, 0.92, 1.0) * tw * star;
+	if (uv.y < 0.52) {
+		vec2 grid = uv * vec2(48.0, 86.0);
+		vec2 cell = floor(grid);
+		float h = hash(cell);
+		if (h > 0.986) {
+			vec2 f = fract(grid) - vec2(0.5);
+			float tw = 0.65 + 0.35 * sin(TIME * (1.1 + h * 4.0) + h * 40.0);
+			float star = smoothstep(0.07 + h * 0.04, 0.0, length(f));
+			col += vec3(0.88, 0.92, 1.0) * tw * star;
+		}
 	}
-	float g = texture(grain, uv * vec2(2.4, 3.6) + vec2(TIME * 0.006, 0.0)).r - 0.5;
+	float g = hash(floor(uv * vec2(180.0, 260.0) + vec2(TIME * 12.0, 0.0))) - 0.5;
 	col += g * grain_amt;
 	vec2 q = (uv - vec2(0.5, 0.42)) * vec2(1.15, 1.02);
 	float vig = smoothstep(0.42, 1.28, length(q));
