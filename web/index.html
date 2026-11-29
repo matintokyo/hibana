@@ -264,23 +264,38 @@ const engine = new Engine(GODOT_CONFIG);
 				}
 			},
 		}).then(() => {
-			// Show the home screen, then start its music. If the browser is
-			// still holding the audio context, the first tap only releases
-			// it, so the music begins here instead of on another screen.
+			// The home screen comes up on its own. On a phone, resume() stays
+			// pending until a tap, so the loader must not wait on it.
+			setStatusMode('hidden');
 			let tries = 0;
-			function reveal() {
+			function wake() {
 				if (!window.__hibanaHasAudio() && tries < 30) {
 					tries += 1;
-					requestAnimationFrame(reveal);
+					requestAnimationFrame(wake);
 					return;
 				}
-				window.__hibanaResume().then(finish, finish);
-			}
-			function finish() {
-				setStatusMode('hidden');
-				if (!window.__hibanaAudioReady()) {
-					armCatcher();
+				let settled = false;
+				function done() {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					if (!window.__hibanaAudioReady()) {
+						armCatcher();
+					}
 				}
+				try {
+					const pending = window.__hibanaResume();
+					if (pending && typeof pending.then === 'function') {
+						pending.then(done, done);
+					} else {
+						done();
+					}
+				} catch (err) {
+					done();
+				}
+				// A phone leaves resume() pending. Decide without it.
+				setTimeout(done, 300);
 			}
 			function armCatcher() {
 				const catcher = document.createElement('div');
@@ -293,14 +308,18 @@ const engine = new Engine(GODOT_CONFIG);
 					opened = true;
 					event.preventDefault();
 					event.stopPropagation();
-					window.__hibanaResume();
+					try {
+						window.__hibanaResume();
+					} catch (err) {
+						// The tap still counts. The engine starts the music.
+					}
 					catcher.remove();
 				}
 				catcher.addEventListener('pointerdown', open);
 				catcher.addEventListener('touchstart', open, { passive: false });
 				document.body.appendChild(catcher);
 			}
-			requestAnimationFrame(reveal);
+			requestAnimationFrame(wake);
 		}, displayFailureNotice);
 	}
 }());
