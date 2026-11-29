@@ -7,7 +7,7 @@ config/name="Hibana"
 config/description="One tap to veer. Keep the spark on the stones."
 config/version="1.0.0"
 run/main_scene="res://scenes/main.tscn"
-config/features=PackedStringArray("4.7", "GL Compatibility")
+config/features=PackedStringArray("4.7", "GL Compatibility", "Mobile")
 boot_splash/bg_color=Color(0.027451, 0.031373, 0.054902, 1)
 config/icon="res://icon.png"
 boot_splash/image="res://icon.png"
@@ -33,7 +33,10 @@ general/default_playback_type.web=1
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
+renderer/rendering_method.mobile="mobile"
+rendering_device/driver.android="vulkan"
+rendering_device/driver.ios="metal"
+textures/vram_compression/import_etc2_astc=true
 textures/canvas_textures/default_texture_filter=1
 environment/defaults/default_clear_color=Color(0.027451, 0.031373, 0.054902, 1)
 

@@ -1607,9 +1607,22 @@ func _fit_world_view() -> void:
 	if world_view == null:
 		return
 	var logical := get_viewport_rect().size
-	var pixels := Vector2i(maxi(2, ceili(logical.x)), maxi(2, ceili(logical.y)))
+	# Web stays one design pixel per picture pixel. A phone draws the same
+	# layout at its real pixels, and never more than 3x that layout.
+	var scale := 1.0
+	if OS.has_feature("android") or OS.has_feature("ios"):
+		var win := Vector2(DisplayServer.window_get_size())
+		if logical.x > 1.0 and logical.y > 1.0 and win.x > 1.0 and win.y > 1.0:
+			scale = minf(3.0, minf(win.x / logical.x, win.y / logical.y))
+	var pixels := Vector2i(maxi(2, ceili(logical.x * scale)), maxi(2, ceili(logical.y * scale)))
+	var sharp := scale > 1.01
+	var override := Vector2i(maxi(2, ceili(logical.x)), maxi(2, ceili(logical.y))) if sharp else Vector2i.ZERO
 	if world_view.size != pixels:
 		world_view.size = pixels
+	if world_view.size_2d_override != override:
+		world_view.size_2d_override = override
+	if world_view.size_2d_override_stretch != sharp:
+		world_view.size_2d_override_stretch = sharp
 	if world_picture != null:
 		world_picture.position = Vector2.ZERO
 		world_picture.size = logical
