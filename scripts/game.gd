@@ -224,6 +224,7 @@ var hud_gate: Label
 var hud_best: Label
 var hud_combo: Label
 var coach_label: Label
+var coach_release: Label
 var over_reason: Label
 var over_new: Label
 var over_score: Label
@@ -990,18 +991,60 @@ func _update_coach() -> void:
 	# The bomb and the light line mark themselves. A ring beside them reads as another target.
 	coach_ring.visible = show and mark == "TAP"
 	coach_label.visible = show
-	if not show:
+	if show:
+		if coach_label.text != mark:
+			coach_label.text = mark
+		var pos := _project(stone.x, stone.z)
+		var pulse := 0.5 + 0.5 * sin(time * 4.4)
+		coach_ring.position = pos
+		coach_ring.scale = Vector2.ONE * cam_zoom * (0.34 + pulse * 0.04)
+		coach_ring.modulate = Color(1.0, 0.9, 0.7, 0.28 + pulse * 0.35)
+		_place_coach_word(coach_label, pos, pulse)
+	_update_release_mark(mark, stone)
+
+
+func _update_release_mark(mark: String, hold_stone: RunModel.Platform) -> void:
+	var line_id := 0
+	var teaching := (_drilling() and drill == "line" and not model.drill_passed()) or (state == Phase.PLAY and not taught_hold)
+	if teaching:
+		if model.line_hold != 0:
+			line_id = model.line_hold
+		elif mark == "HOLD" and hold_stone != null:
+			line_id = hold_stone.line_id
+	var end: RunModel.Platform = _line_stone(line_id, 2) if line_id != 0 else null
+	if end == null:
+		coach_release.visible = false
 		return
-	if coach_label.text != mark:
-		coach_label.text = mark
-	var pos := _project(stone.x, stone.z)
+	var ahead := end.z - model.pz
+	if ahead < -0.2 or ahead > 11.0:
+		coach_release.visible = false
+		return
+	coach_release.visible = true
+	if coach_release.text != "RELEASE":
+		coach_release.text = "RELEASE"
+	var pos := _project(end.x, end.z)
 	var pulse := 0.5 + 0.5 * sin(time * 4.4)
-	coach_ring.position = pos
-	coach_ring.scale = Vector2.ONE * cam_zoom * (0.34 + pulse * 0.04)
-	coach_ring.modulate = Color(1.0, 0.9, 0.7, 0.28 + pulse * 0.35)
-	coach_label.position = pos + Vector2(-60.0, -92.0 * cam_zoom)
-	coach_label.size = Vector2(120, 32)
-	coach_label.modulate.a = 0.45 + pulse * 0.55
+	_place_coach_word(coach_release, pos, pulse)
+
+
+func _place_coach_word(label: Label, pos: Vector2, pulse: float) -> void:
+	var settings := label.label_settings
+	var width := 120.0
+	if settings != null and settings.font != null and label.text != "":
+		width = settings.font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, settings.font_size).x + 28.0
+	var vp_x := get_viewport_rect().size.x
+	var x := clampf(pos.x - width * 0.5, 8.0, maxf(8.0, vp_x - width - 8.0))
+	label.position = Vector2(x, pos.y - 92.0 * cam_zoom)
+	label.size = Vector2(width, 32.0)
+	label.modulate.a = 0.45 + pulse * 0.55
+
+
+func _line_stone(line_id: int, at: int) -> RunModel.Platform:
+	for i in model.platforms.size():
+		var stone: RunModel.Platform = model.platforms[i]
+		if stone.line_id == line_id and stone.line_at == at:
+			return stone
+	return null
 
 
 func _update_hold_marks() -> void:
@@ -2089,6 +2132,9 @@ func _build_hud() -> void:
 	hud_combo = _label("", font_bold, 22, GOLD, 0)
 	coach_label = _label("TAP", font_bold, 20, GOLD, 6)
 	coach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	coach_release = _label("RELEASE", font_bold, 20, GOLD, 6)
+	coach_release.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	coach_release.visible = false
 	over_reason = _label("", font_med, 20, ROSE, 0)
 	over_new = _label("NEW BEST", font_bold, 16, GOLD, 0)
 	over_score = _label("0", font_bold, 96, CREAM, 12)
