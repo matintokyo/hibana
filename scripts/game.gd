@@ -78,7 +78,7 @@ const LESSONS: Array[Dictionary] = [
 	},
 	{
 		"title": "Score",
-		"body": "Each stone scores 1 × your multiplier. The multiplier starts at ×1.\n\nA Perfect is a tap when the spark is at the middle of a bend. It adds 1 to the multiplier. Five Perfects in a row is a Blaze.\n\nA tap too early or too late, or a bend you miss, sets the multiplier back to ×1.",
+		"body": "Each stone scores 1 × your multiplier. The multiplier starts at ×1.\n\nA Perfect is a tap when the spark is at the middle of a bend. It adds 1 to the multiplier.\n\nA tap too early or too late, or a bend you miss, sets the multiplier back to ×1.",
 		"next": "Next",
 	},
 	{
@@ -474,12 +474,6 @@ func _consume(events: Array) -> void:
 				score_punch = maxf(score_punch, 1.1)
 				audio.gate()
 				_floater("GATE %d" % n, _project(float(event.get("x", model.px)), float(event.get("z", model.pz))) + Vector2(0, -78), edge, 28)
-			"blaze":
-				audio.blaze()
-				score_punch = maxf(score_punch, 1.26)
-				flash_a = maxf(flash_a, 0.18)
-				trauma = maxf(trauma, 0.26)
-				_floater("BLAZE", _project(event["x"], event["z"]) + Vector2(0, -54), Color("FFE1B0"), 32)
 			"die":
 				_begin_death()
 

@@ -63,7 +63,6 @@ pub enum Event {
     Line { x: f32, z: f32 },
     Lantern { x: f32, z: f32 },
     Gate { gate: i32, x: f32, z: f32 },
-    Blaze { x: f32, z: f32 },
     Die { reason: Death },
 }
 
@@ -634,9 +633,6 @@ impl Run {
                 x: p.x,
                 z: p.z,
             });
-            if self.combo % 5 == 0 {
-                events.push(Event::Blaze { x: p.x, z: p.z });
-            }
         } else {
             if dist >= NEAR_DIST {
                 events.push(Event::Near { x: p.x, z: p.z });

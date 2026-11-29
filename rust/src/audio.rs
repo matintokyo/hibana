@@ -13,7 +13,6 @@ pub enum Cue {
     LineClear,
     Lantern,
     Gate,
-    Blaze,
     Gem,
     GemSet,
     Die,
@@ -259,11 +258,6 @@ impl Web {
             Cue::Gate => {
                 self.tone(494.0, 0.0, 0.12, 0.09);
                 self.tone(740.0, 0.0, 0.16, 0.07);
-            }
-            Cue::Blaze => {
-                for (i, f) in [523.0, 659.0, 784.0, 1046.0].into_iter().enumerate() {
-                    self.tone(f, i as f64 * 0.05, 0.22, 0.12);
-                }
             }
             Cue::Gem => {
                 self.tone(1174.0, 0.0, 0.18, 0.10);
