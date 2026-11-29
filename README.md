@@ -4,23 +4,13 @@ A one-tap arcade game. A spark races along a chain of stones over a night sea. T
 
 The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one. Your best score is kept on this machine.
 
+The game is the Rust build in `rust/`. On iPhone, Safari draws it with WebGPU, which is Metal on that phone. Other browsers use WebGL2.
+
 ## Play
 
-Install [Godot 4.7](https://godotengine.org/) or newer, then from this folder:
+The pages are already in `rust/site`. They need a local server. Opening `index.html` directly will not run.
 
-```
-godot --path .
-```
-
-Or open the project in the Godot editor and press F5.
-
-The window is portrait. Resize it if you want a larger view; the game fills the window.
-
-## Play in a browser
-
-A browser build is already in `web/`. It needs a local server. Opening `index.html` directly will not run.
-
-From the `web` folder:
+From `rust/site`:
 
 ```
 python3 -m http.server 8741
@@ -28,7 +18,21 @@ python3 -m http.server 8741
 
 Then open http://127.0.0.1:8741
 
-Tap, click, or Space works the same as in the desktop build. The first tap also starts the sound. To rebuild it, install the Godot 4.7.2 web export templates and use Project, Export, Web.
+Tap, click, or Space works. The first tap also starts the sound.
+
+Rebuild the pages from the repository root:
+
+```
+cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml
+wasm-bindgen --out-dir rust/site --target web --no-typescript rust/target/wasm32-unknown-unknown/release/hibana.wasm
+cp rust/index.html rust/site/index.html
+```
+
+That needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` command.
+
+## Earlier version
+
+The Godot 4.7 project in this folder is the earlier game. Open it with `godot --path .`, or press F5 in the Godot editor. Its browser export is in `web/`.
 
 ## Controls
 
