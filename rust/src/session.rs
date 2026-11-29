@@ -22,6 +22,7 @@ const NEXT: u8 = 4;
 const BACK: u8 = 5;
 const MENU: u8 = 6;
 const PAUSE: u8 = 7;
+const HOME: u8 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -176,7 +177,6 @@ pub struct Session {
     final_perfects: i32,
     final_gate: i32,
     showed_new: bool,
-    from_over: bool,
     ignite: HashMap<i32, f32>,
     bits: Vec<Bit>,
     waves: Vec<( [f32; 2], f32, [f32; 4] )>,
@@ -236,7 +236,6 @@ impl Session {
             final_perfects: 0,
             final_gate: 1,
             showed_new: false,
-            from_over: false,
             ignite: HashMap::new(),
             bits: Vec::new(),
             waves: Vec::new(),
@@ -312,7 +311,7 @@ impl Session {
         }
         if input.escape {
             match self.phase {
-                Phase::Tutorial | Phase::Scores => self.leave_sheet(&mut cues),
+                Phase::Tutorial | Phase::Scores => self.show_title(&mut cues),
                 Phase::Play => {
                     self.phase = Phase::Paused;
                     cues.push(Cue::Pause);
@@ -413,7 +412,7 @@ impl Session {
             },
             Phase::Scores => {
                 if self.hit(pos) == Some(BACK) {
-                    self.leave_sheet(cues);
+                    self.show_title(cues);
                 }
             }
             Phase::Tutorial => {
@@ -424,7 +423,7 @@ impl Session {
                         self.card_next(cues);
                     }
                 } else if self.hit(pos) == Some(MENU) {
-                    self.leave_sheet(cues);
+                    self.show_title(cues);
                 } else {
                     self.try_action(cues);
                 }
@@ -442,17 +441,7 @@ impl Session {
             }
             Phase::Over => match self.hit(pos) {
                 Some(START) => self.start_run(cues),
-                Some(SCORES) => {
-                    self.from_over = true;
-                    self.phase = Phase::Scores;
-                }
-                Some(HOW) => {
-                    self.from_over = true;
-                    self.phase = Phase::Tutorial;
-                    self.lesson = 0;
-                    self.lesson_done = false;
-                    self.drill = "";
-                }
+                Some(HOME) => self.show_title(cues),
                 _ => {}
             },
             Phase::Dying => {}
@@ -485,7 +474,6 @@ impl Session {
         self.run = Run::new(seed, "");
         self.drill = "";
         self.phase = Phase::Play;
-        self.from_over = false;
         self.flash_a = self.flash_a.max(0.12);
         self.clear_fx();
         self.snap();
@@ -497,7 +485,6 @@ impl Session {
     fn show_title(&mut self, cues: &mut Vec<Cue>) {
         let was = self.run.tutorial;
         self.phase = Phase::Title;
-        self.from_over = false;
         self.drill = "";
         self.lesson = 0;
         self.lesson_done = false;
@@ -511,8 +498,8 @@ impl Session {
     }
 
     fn card_next(&mut self, cues: &mut Vec<Cue>) {
-        if self.lesson_done || (self.from_over && self.lesson + 1 >= LESSONS.len()) {
-            self.leave_sheet(cues);
+        if self.lesson_done {
+            self.show_title(cues);
             return;
         }
         if self.lesson + 1 < LESSONS.len() {
@@ -525,19 +512,6 @@ impl Session {
     fn card_back(&mut self, cues: &mut Vec<Cue>) {
         if self.lesson > 0 && !self.lesson_done {
             self.lesson -= 1;
-            return;
-        }
-        self.leave_sheet(cues);
-    }
-
-    fn leave_sheet(&mut self, cues: &mut Vec<Cue>) {
-        if self.from_over {
-            self.from_over = false;
-            self.phase = Phase::Over;
-            self.drill = "";
-            self.lesson = 0;
-            self.lesson_done = false;
-            self.title_live = false;
             return;
         }
         self.show_title(cues);
@@ -1276,11 +1250,7 @@ impl Session {
             let page = LESSONS[self.lesson.min(LESSONS.len() - 1)];
             let title = if self.lesson_done { "That's the run" } else { page.0 };
             let body = if self.lesson_done { "You can turn, hop a bomb, and clear a Hold & Release line." } else { page.1 };
-            let next = if self.lesson_done || (self.from_over && self.lesson + 1 >= LESSONS.len()) {
-                "Done"
-            } else {
-                page.2
-            };
+            let next = if self.lesson_done { "Done" } else { page.2 };
             self.text(&mut frame.hud, title, 32, w * 0.5, top + 16.0, CREAM, 1, 1.0);
             self.text_block(&mut frame.hud, body, 20, 32.0, top + 72.0, w - 64.0, [CREAM[0], CREAM[1], CREAM[2], 0.92]);
             let bw = (w - 80.0).min(240.0);
@@ -1327,7 +1297,7 @@ impl Session {
             self.dim(frame, 0.38);
             let bw = (w - 64.0).min(280.0);
             let x = (w - bw) * 0.5;
-            let stack = 52.0 * 3.0 + 14.0 * 2.0;
+            let stack = 52.0 * 2.0 + 14.0;
             let by = h - bottom - stack;
             let y = top + (by - top) * 0.34;
             self.text(&mut frame.hud, self.final_reason.copy(), 26, w * 0.5, y, ROSE, 1, 1.0);
@@ -1341,8 +1311,7 @@ impl Session {
             }
             self.text(&mut frame.hud, &meta, 16, w * 0.5, y + 150.0, [CREAM[0], CREAM[1], CREAM[2], 0.75], 1, 1.0);
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
-            self.button(frame, SCORES, "High Scores", x, by + 66.0, bw, 52.0, false);
-            self.button(frame, HOW, "How-To", x, by + 132.0, bw, 52.0, false);
+            self.button(frame, HOME, "Home", x, by + 66.0, bw, 52.0, false);
         }
         if self.flash_a > 0.01 {
             self.sprite(&mut frame.hud, TEX_PROPS, false, [w * 0.5, h * 0.5], [w + 4.0, h + 4.0], self.prop("white"), [1.0, 0.96, 0.92, self.flash_a], 0.0, 0.0, 0.0);
