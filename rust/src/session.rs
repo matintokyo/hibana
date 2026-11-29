@@ -71,7 +71,7 @@ const GEMS: [[f32; 4]; 7] = [
 const LESSONS: &[(&str, &str, &str)] = &[
     ("The spark", "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.", "Next"),
     ("Bends", "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.", "Next"),
-    ("Score", "Each stone scores 1 times your multiplier. The multiplier starts at x1.\n\nA Perfect is a tap at the middle of a bend. It adds 1 to the multiplier. Five Perfects in a row is a Blaze.\n\nA tap too early or too late sets the multiplier back to x1.", "Next"),
+    ("Score", "Each stone scores 1 times your multiplier. The multiplier starts at x1.\n\nA Perfect is a tap at the middle of a bend. It adds 1 to the multiplier.\n\nA tap too early or too late sets the multiplier back to x1.", "Next"),
     ("Bonuses", "A lantern bend scores 3 times the multiplier. A gem scores 50, and that 50 is not multiplied. All seven colors score 1000 more, then the set clears.\n\nA gate makes the track faster. It does not add points.", "Next"),
     ("Bombs", "A red seal is a bomb. Tap on the stone before it and the spark hops over.\n\nLand on the bomb and the run ends.", "Next"),
     ("Hold & Release", "A Hold & Release line is a chevron, a shaft, and a ring, cut into three stones.\n\nPress on the chevron and keep holding through the shaft. Release on the ring.\n\nLet go early, or pass the chevron without holding, and the line breaks.", "Practice"),
@@ -635,14 +635,6 @@ impl Session {
                     self.score_punch = self.score_punch.max(1.1);
                     let at = self.project(x, z);
                     self.floater(&format!("GATE {gate}"), [at[0], at[1] - 78.0], act_of(self.run.gate).edge, 26);
-                }
-                Event::Blaze { x, z } => {
-                    cues.push(Cue::Blaze);
-                    self.score_punch = self.score_punch.max(1.26);
-                    self.flash_a = self.flash_a.max(0.18);
-                    self.trauma = self.trauma.max(0.26);
-                    let at = self.project(x, z);
-                    self.floater("BLAZE", [at[0], at[1] - 54.0], c(0xFFE1B0), 32);
                 }
                 Event::Die { reason } => {
                     if self.drilling() {

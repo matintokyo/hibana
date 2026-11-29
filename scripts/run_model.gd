@@ -479,8 +479,6 @@ func _score_corner(p: Platform, events: Array) -> void:
 			max_combo = combo
 		perfects += 1
 		events.append({"type": "perfect", "combo": combo, "x": p.x, "z": p.z})
-		if combo % 5 == 0:
-			events.append({"type": "blaze", "combo": combo, "x": p.x, "z": p.z})
 	else:
 		if dist >= NEAR_DIST:
 			events.append({"type": "near", "x": p.x, "z": p.z})

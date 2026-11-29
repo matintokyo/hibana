@@ -49,7 +49,6 @@ A bomb sits on a straight stone. Tap while you are on the stone before it and th
 
 - Every stone you cross is one point, times your multiplier. The run starts at ×1.
 - A veer through the middle of a bend is a **perfect**. Each perfect in a row raises the multiplier by one, and that number is shown under the score. Miss the center and it drops back to ×1.
-- Every fifth perfect in a row is a **blaze**.
 - Crystals on the stones are worth an extra point, times the multiplier, if your line is clean.
 - Every seventh bend is a lantern: a wider stone worth two extra points, times the multiplier.
 
