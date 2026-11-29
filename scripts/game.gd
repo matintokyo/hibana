@@ -122,7 +122,6 @@ var flip_lock := 0.0
 var tap_frame := -1
 
 var best := 0
-var sound_on := true
 var taught := false
 var taught_jump := false
 var taught_hold := false
@@ -180,8 +179,6 @@ var ridge_far_tex: Texture2D
 var ridge_near_tex: Texture2D
 var mist_tex: Texture2D
 var kanji_tex: Texture2D
-var speaker_on: Texture2D
-var speaker_off: Texture2D
 
 var sky_rect: ColorRect
 var sky_mat: ShaderMaterial
@@ -236,7 +233,6 @@ var socket_gems: Array[TextureRect] = []
 var catch_root: Node2D
 var pause_label: Label
 var pause_hint: Label
-var sound_button: TextureButton
 var floaters: Array = []
 var floater_labels: Array[Label] = []
 var _web_safe := Vector4.ZERO
@@ -259,10 +255,7 @@ func _ready() -> void:
 	audio = AudioDirector.new()
 	add_child(audio)
 	_load_save()
-	audio.enabled = sound_on
-	_apply_sound_icon()
-	# The page draws this small portrait view and the browser scales it.
-	# A full-window framebuffer, especially on a sharp display, is what hitches.
+	# Draw at the phone's own pixels. A small buffer scaled up is what made the type soft.
 	if OS.has_feature("web"):
 		Engine.max_fps = 60
 	model = RunModel.new()
@@ -314,9 +307,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				state = Phase.PAUSED
 			elif state == Phase.PAUSED:
 				state = Phase.PLAY
-			return
-		if key.keycode == KEY_M:
-			_on_sound_pressed()
 			return
 	var edge := _hold_edge(event)
 	if edge < 0:
@@ -393,13 +383,6 @@ func _try_action() -> void:
 	elif kind == "line":
 		spark_stretch = 0.08
 		audio.line_begin()
-
-
-func _on_sound_pressed() -> void:
-	sound_on = not sound_on
-	audio.enabled = sound_on
-	_apply_sound_icon()
-	_write_save()
 
 
 func _start_run() -> void:
@@ -595,8 +578,10 @@ func _update_anchor(dt: float) -> void:
 	if state == Phase.DYING:
 		return
 	var target := 0.62
-	if state == Phase.TITLE or (state == Phase.TUTORIAL and drill == ""):
-		target = 0.74
+	if state == Phase.TITLE:
+		target = 0.64
+	elif state == Phase.TUTORIAL and drill == "":
+		target = 0.70
 	elif state == Phase.OVER or state == Phase.SCORES:
 		target = 0.46
 	anchor_y = lerpf(anchor_y, target, 1.0 - exp(-5.0 * dt))
@@ -677,9 +662,11 @@ func _update_backdrop() -> void:
 	var vp := get_viewport_rect().size
 	var act := act_now
 	sky_rect.size = vp
-	_place_ridges(far_ridges, ridge_far_tex, vp.y * 0.50, 16.0, act["ridge_far"], vp.y * 0.24)
-	_place_ridges(near_ridges, ridge_near_tex, vp.y * 0.60, 30.0, act["ridge_near"], vp.y * 0.28)
-	mist.position = Vector2(vp.x * 0.5 + sin(time * 0.15) * 12.0, vp.y * 0.73)
+	var near_h := vp.y * 0.52
+	var far_h := vp.y * 0.40
+	_place_ridges(near_ridges, ridge_near_tex, vp.y - near_h, 30.0, act["ridge_near"], near_h)
+	_place_ridges(far_ridges, ridge_far_tex, vp.y - near_h - vp.y * 0.10, 16.0, act["ridge_far"], far_h)
+	mist.position = Vector2(vp.x * 0.5 + sin(time * 0.15) * 12.0, vp.y * 0.82)
 	var mw := vp.x / maxf(1.0, mist_tex.get_width()) * 1.35
 	mist.scale = Vector2(mw, 0.62)
 	var mist_c: Color = act["mist"]
@@ -1329,8 +1316,6 @@ func _update_hud(dt: float) -> void:
 	_place(over_hint, 0.0, vp.y - bottom - 72.0, vp.x, 36.0)
 	_place(pause_label, 0.0, vp.y * 0.40, vp.x, 60.0)
 	_place(pause_hint, 0.0, vp.y * 0.40 + 58.0, vp.x, 32.0)
-	sound_button.position = Vector2(vp.x - _safe_right() - 56.0, top)
-	sound_button.size = Vector2(46, 46)
 	if card:
 		_place_card(vp, top, bottom)
 	if drilling:
@@ -1465,21 +1450,6 @@ func _safe_bottom() -> float:
 	return _inset(false)
 
 
-func _safe_right() -> float:
-	var vp := get_viewport_rect().size
-	var win := Vector2(DisplayServer.window_get_size())
-	if OS.has_feature("web"):
-		_read_web_safe()
-		if win.x > 1.0 and _web_dpr > 0.0:
-			return maxf(12.0, _web_safe.y * _web_dpr * (vp.x / win.x))
-		return 12.0
-	var screen := DisplayServer.get_display_safe_area()
-	if win.x <= 1.0:
-		return 18.0
-	var cut := win.x - float(screen.position.x + screen.size.x)
-	return maxf(16.0, cut * (vp.x / win.x))
-
-
 func _inset(top: bool) -> float:
 	var vp := get_viewport_rect().size
 	var win := Vector2(DisplayServer.window_get_size())
@@ -1527,7 +1497,6 @@ func _load_save() -> void:
 	if cfg.load("user://hibana.cfg") != OK:
 		return
 	best = int(cfg.get_value("save", "best", 0))
-	sound_on = bool(cfg.get_value("save", "sound", true))
 	taught = bool(cfg.get_value("save", "taught", false))
 	taught_jump = bool(cfg.get_value("save", "taught_jump", false))
 	taught_hold = bool(cfg.get_value("save", "taught_hold", false))
@@ -1549,7 +1518,6 @@ func _load_save() -> void:
 func _write_save() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("save", "best", best)
-	cfg.set_value("save", "sound", sound_on)
 	cfg.set_value("save", "taught", taught)
 	cfg.set_value("save", "taught_jump", taught_jump)
 	cfg.set_value("save", "taught_hold", taught_hold)
@@ -1564,10 +1532,6 @@ func _write_save() -> void:
 
 func _fresh_seed() -> int:
 	return int(Time.get_ticks_usec() & 0x7fffffff) | 1
-
-
-func _apply_sound_icon() -> void:
-	sound_button.texture_normal = speaker_on if sound_on else speaker_off
 
 
 func _load_textures() -> void:
@@ -1588,8 +1552,6 @@ func _load_textures() -> void:
 	ridge_near_tex = load("res://assets/sprites/ridge_near.png")
 	mist_tex = load("res://assets/sprites/mist.png")
 	kanji_tex = load("res://assets/sprites/kanji.png")
-	speaker_on = load("res://assets/sprites/speaker_on.png")
-	speaker_off = load("res://assets/sprites/speaker_off.png")
 	font_bold = load("res://assets/fonts/Inter-Bold.ttf")
 	font_med = load("res://assets/fonts/Inter-Medium.ttf")
 	var tracked := FontVariation.new()
@@ -1964,10 +1926,10 @@ func _when(at: int) -> String:
 
 
 func _place_menu(vp: Vector2, bottom: float) -> void:
-	var w := minf(280.0, vp.x - 80.0)
+	var w := minf(280.0, vp.x - 64.0)
 	var x := (vp.x - w) * 0.5
 	var stack := 52.0 * 3.0 + 14.0 * 2.0
-	var y := minf(vp.y * 0.66, vp.y - bottom - stack - 8.0)
+	var y := vp.y - bottom - stack
 	_place(title_best, 0.0, y - 34.0, vp.x, 28.0)
 	var h := 52.0
 	var gap := 14.0
@@ -1977,10 +1939,9 @@ func _place_menu(vp: Vector2, bottom: float) -> void:
 
 
 func _place_card(vp: Vector2, top: float, bottom: float) -> void:
-	var title_w := vp.x - _safe_right() - 88.0
-	_place(card_title, 24.0, top + 12.0, title_w, 56.0)
+	_place_heading(card_title, top + 8.0, vp.x)
 	var body_top := top + 72.0
-	var buttons_top := vp.y - bottom - 124.0
+	var buttons_top := vp.y - bottom - 108.0
 	var width := vp.x - 64.0
 	card_body.position = Vector2(32.0, body_top)
 	card_body.size = Vector2(width, 1.0)
@@ -2002,14 +1963,13 @@ func _place_drill(vp: Vector2, top: float, bottom: float) -> void:
 
 
 func _place_scores(vp: Vector2, top: float, bottom: float) -> void:
-	var title_w := vp.x - _safe_right() - 88.0
-	_place(score_title, 24.0, top + 12.0, title_w, 56.0)
+	_place_heading(score_title, top + 8.0, vp.x)
 	var list_top := top + 78.0
 	var width := vp.x - 64.0
 	score_list.position = Vector2(32.0, list_top)
 	score_list.size = Vector2(width, 1.0)
 	var text_h := maxf(_block_height(score_list, width), 40.0)
-	var back_y := vp.y - bottom - 72.0
+	var back_y := vp.y - bottom - 52.0
 	var room := maxf(40.0, back_y - list_top - 24.0)
 	var list_h := minf(text_h, room)
 	score_list.size = Vector2(width, list_h)
@@ -2030,6 +1990,14 @@ func _block_height(label: Label, width: float) -> float:
 		return raw.y
 	var lines := maxi(1, int(round(raw.y / line_h)))
 	return raw.y + spacing * float(lines - 1)
+
+
+func _place_heading(label: Label, y: float, vp_x: float) -> void:
+	var side := 24.0
+	var width := vp_x - side * 2.0
+	if label.label_settings != null:
+		label.label_settings.font_size = 36
+	_place(label, side, y, width, 56.0)
 
 
 func _place_button(button: Button, x: float, y: float, w: float, h: float) -> void:
@@ -2081,13 +2049,6 @@ func _build_hud() -> void:
 		var floater := _label("", font_bold, 24, CREAM, 6)
 		floater.visible = false
 		floater_labels.append(floater)
-	sound_button = TextureButton.new()
-	sound_button.ignore_texture_size = true
-	sound_button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-	sound_button.texture_normal = speaker_on
-	sound_button.modulate = Color(1, 1, 1, 0.8)
-	sound_button.pressed.connect(_on_sound_pressed)
-	hud.add_child(sound_button)
 	start_button = _menu_button("Start", true)
 	start_button.pressed.connect(_start_run)
 	tutorial_button = _menu_button("Tutorial", false)

@@ -34,6 +34,10 @@ body {
 	display: block;
 	position: fixed;
 	inset: 0;
+	width: 100%;
+	height: 100%;
+	height: 100dvh;
+	background-color: #06070e;
 }
 
 #hibana-safe {
@@ -129,8 +133,42 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1466476,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1463748,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
+// The engine sizes the canvas in pixels. Keep that bitmap, and pin the
+// element to the visible screen so a phone never shows a band underneath.
+(function () {
+	const canvas = document.getElementById('canvas');
+	if (!canvas) {
+		return;
+	}
+	let lock = false;
+	function cover() {
+		if (lock) {
+			return;
+		}
+		const style = canvas.style;
+		if (style.getPropertyPriority('width') === 'important' && style.getPropertyValue('width') === '100%' && style.getPropertyValue('height') === '100dvh') {
+			return;
+		}
+		lock = true;
+		style.setProperty('position', 'fixed', 'important');
+		style.setProperty('left', '0', 'important');
+		style.setProperty('top', '0', 'important');
+		style.setProperty('right', '0', 'important');
+		style.setProperty('bottom', '0', 'important');
+		style.setProperty('width', '100%', 'important');
+		style.setProperty('height', '100dvh', 'important');
+		style.setProperty('margin', '0', 'important');
+		lock = false;
+	}
+	cover();
+	new MutationObserver(cover).observe(canvas, { attributes: true, attributeFilter: ['style'] });
+	window.addEventListener('resize', cover);
+	if (window.visualViewport) {
+		window.visualViewport.addEventListener('resize', cover);
+	}
+}());
 const engine = new Engine(GODOT_CONFIG);
 
 (function () {
