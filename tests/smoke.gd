@@ -43,8 +43,32 @@ func _initialize() -> void:
 		_expect(pace.gate_stone(i + 1) == downbeats[i], "gate %d opens on a downbeat" % [i + 1])
 	_expect(pace.gate_stone(8) == 784 + 256, "later gates stay sixteen bars")
 	_music()
+	_drills()
 	print("SMOKE OK" if _ok else "SMOKE FAILED")
 	quit(0 if _ok else 1)
+
+
+func _drills() -> void:
+	var plain = Model.new()
+	plain.setup(1)
+	_expect(not plain.tutorial and plain.drill_mark < 0, "a normal run is not a drill")
+	for kind in ["turn", "bomb", "line"]:
+		var m = Model.new()
+		m.setup(1, kind)
+		var aim = null
+		var guard := 0
+		while m.alive and not m.drill_passed() and guard < 80000:
+			guard += 1
+			m.clear_hazards()
+			if not m.hopping:
+				if aim == null or m.lat * aim.exit > 0.0:
+					aim = m.next_corner(m.pz - 0.2)
+				if aim != null and m.lat * aim.exit < 0.0:
+					var target: float = aim.z
+					if m.pz < target and m.pz + m.speed * 0.004 >= target:
+						m.flip()
+			m.step(0.004)
+		_expect(m.alive and m.drill_passed(), "drill %s clears (alive=%s reason=%s)" % [kind, m.alive, m.death_reason])
 
 
 func _scripted_path() -> void:

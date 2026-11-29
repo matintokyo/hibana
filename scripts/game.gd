@@ -63,7 +63,37 @@ const ACTS := [
 	},
 ]
 
-enum Phase { TITLE, PLAY, DYING, OVER, PAUSED }
+enum Phase { TITLE, PLAY, DYING, OVER, PAUSED, TUTORIAL, SCORES }
+
+const LESSONS: Array[Dictionary] = [
+	{
+		"title": "The spark",
+		"body": "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Step off and the run ends.",
+		"next": "Next",
+	},
+	{
+		"title": "Bends",
+		"body": "At a bend, tap near the middle of the corner stone.\n\nToo soon and you leave early. Too late and you miss the turn.",
+		"next": "Next",
+	},
+	{
+		"title": "Score",
+		"body": "Each stone scores 1 × your multiplier. The multiplier starts at ×1.\n\nA Perfect is a tap close to the center of a bend. It adds 1 to the multiplier. Five Perfects in a row is a Blaze.\n\nAn off-center turn, or a bend you miss, sets the multiplier back to ×1.\n\nA lantern bend scores 3 × the multiplier. A gem scores 50, and that 50 is not multiplied. All seven colors score 1000 more, then the set clears.\n\nA gate makes the track faster. It does not add points.",
+		"next": "Next",
+	},
+	{
+		"title": "Bombs",
+		"body": "A red seal is a bomb. Tap on the stone before it and the spark hops over.\n\nLand on the bomb and the run ends.",
+		"next": "Next",
+	},
+	{
+		"title": "Hold & Release",
+		"body": "A Hold & Release line is a chevron, a shaft, and a ring, cut into three stones.\n\nPress on the chevron and keep holding through the shaft. Release on the ring.\n\nLet go early, or pass the chevron without holding, and the line breaks.",
+		"next": "Practice",
+	},
+]
+
+const MONTHS: PackedStringArray = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 var state := Phase.TITLE
 var model: RunModel
@@ -92,6 +122,13 @@ var taught := false
 var taught_jump := false
 var taught_hold := false
 var runs := 0
+var scores: Array = []
+var drill := ""
+var lesson := 0
+var lesson_done := false
+var drill_wait := 0.0
+var drill_retry := 0.0
+var away := false
 var final_score := 0
 var final_reason := ""
 var final_perfects := 0
@@ -163,6 +200,19 @@ var dimmer: ColorRect
 var title_label: Label
 var kanji: TextureRect
 var title_hint: Label
+var start_button: Button
+var tutorial_button: Button
+var scores_button: Button
+var card_panel: Panel
+var card_title: Label
+var card_body: Label
+var card_next: Button
+var card_back: Button
+var lesson_banner: Label
+var lesson_menu: Button
+var score_title: Label
+var score_list: Label
+var score_back: Button
 var title_best: Label
 var hud_score: Label
 var hud_gate: Label
@@ -219,10 +269,12 @@ func _process(dt: float) -> void:
 	_update_shake(dt)
 	if shot and state == Phase.PLAY:
 		_assist(dt)
-	if state == Phase.PLAY:
+	if (state == Phase.PLAY or _drilling()) and not away:
 		var events := model.step(dt)
 		_consume(events)
 		_trace(dt)
+		if _drilling():
+			_advance_drill(dt)
 	elif state == Phase.DYING:
 		_advance_death(dt)
 	if state != Phase.DYING:
@@ -247,7 +299,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := event as InputEventKey
 		if key.keycode == KEY_ESCAPE:
-			if state == Phase.PLAY:
+			if state == Phase.TUTORIAL or state == Phase.SCORES:
+				_show_title()
+			elif state == Phase.PLAY:
 				state = Phase.PAUSED
 			elif state == Phase.PAUSED:
 				state = Phase.PLAY
@@ -260,7 +314,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	get_viewport().set_input_as_handled()
 	if edge == 0:
-		if state == Phase.PLAY and model != null:
+		if (state == Phase.PLAY or _drilling()) and model != null:
 			model.set_holding(false)
 		return
 	if tap_frame == Engine.get_process_frames():
@@ -270,8 +324,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and state == Phase.PLAY:
-		state = Phase.PAUSED
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if state == Phase.PLAY:
+			state = Phase.PAUSED
+		elif _drilling():
+			away = true
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		away = false
 
 
 ## 1 on the press, 0 on the release, -1 for anything else.
@@ -295,13 +354,18 @@ func _hold_edge(event: InputEvent) -> int:
 
 func _on_press() -> void:
 	match state:
-		Phase.TITLE, Phase.OVER:
+		Phase.OVER:
 			_start_run()
 		Phase.PAUSED:
 			state = Phase.PLAY
 		Phase.PLAY:
 			_try_action()
-		Phase.DYING:
+		Phase.TUTORIAL:
+			if drill != "":
+				_try_action()
+			else:
+				_on_card_next()
+		Phase.DYING, Phase.TITLE, Phase.SCORES:
 			pass
 
 
@@ -330,6 +394,14 @@ func _on_sound_pressed() -> void:
 
 
 func _start_run() -> void:
+	if model.tutorial:
+		model.setup(_fresh_seed())
+		_clear_trail()
+		ignite.clear()
+		_clear_floaters()
+		_snap_camera()
+	drill = ""
+	lesson_done = false
 	state = Phase.PLAY
 	runs += 1
 	flash_a = maxf(flash_a, 0.12)
@@ -416,6 +488,12 @@ func _consume(events: Array) -> void:
 
 
 func _begin_death() -> void:
+	if _drilling():
+		if model.drill_passed():
+			_next_drill()
+		else:
+			_fail_drill()
+		return
 	if state == Phase.DYING or state == Phase.OVER:
 		return
 	state = Phase.DYING
@@ -445,9 +523,10 @@ func _advance_death(dt: float) -> void:
 
 
 func _reveal() -> void:
-	showed_new = final_score > best and final_score > 0
-	if final_score > best:
-		best = final_score
+	var previous := best
+	if final_score > 0:
+		_record_score(final_score)
+	showed_new = final_score > previous and final_score > 0
 	_write_save()
 	if showed_new:
 		audio.fanfare()
@@ -478,7 +557,7 @@ func _shot_tick() -> void:
 	shot_frame += 1
 	if shot_frame == 24:
 		_grab("title")
-		_on_press()
+		_start_run()
 	elif shot_frame == 360:
 		_grab("play")
 	elif shot_frame == 364 and state == Phase.PLAY:
@@ -507,9 +586,9 @@ func _update_anchor(dt: float) -> void:
 	if state == Phase.DYING:
 		return
 	var target := 0.62
-	if state == Phase.TITLE:
+	if state == Phase.TITLE or (state == Phase.TUTORIAL and drill == ""):
 		target = 0.74
-	elif state == Phase.OVER:
+	elif state == Phase.OVER or state == Phase.SCORES:
 		target = 0.46
 	anchor_y = lerpf(anchor_y, target, 1.0 - exp(-5.0 * dt))
 
@@ -562,9 +641,9 @@ func _project(x: float, z: float) -> Vector2:
 
 
 func _sky_cutoff() -> float:
-	if state == Phase.TITLE:
+	if state == Phase.TITLE or state == Phase.SCORES or (state == Phase.TUTORIAL and drill == ""):
 		return 0.30
-	if state == Phase.PLAY or state == Phase.PAUSED or state == Phase.DYING:
+	if state == Phase.PLAY or state == Phase.PAUSED or state == Phase.DYING or _drilling():
 		return 0.15
 	return 0.04
 
@@ -854,7 +933,29 @@ func _update_coach() -> void:
 	var mark := ""
 	var stone: RunModel.Platform = null
 	var start := maxi(0, model.next_index - 1)
-	if not taught and state != Phase.DYING and state != Phase.PAUSED:
+	if _drilling() and not model.drill_passed():
+		if drill == "turn":
+			for i in range(start, model.platforms.size()):
+				var corner: RunModel.Platform = model.platforms[i]
+				if corner.corner:
+					stone = corner
+					mark = "TAP"
+					break
+		elif drill == "bomb":
+			for i in range(start, model.platforms.size()):
+				var bomb: RunModel.Platform = model.platforms[i]
+				if bomb.bomb:
+					stone = bomb
+					mark = "JUMP"
+					break
+		elif drill == "line":
+			for i in range(start, model.platforms.size()):
+				var line: RunModel.Platform = model.platforms[i]
+				if line.line_id != 0 and line.line_at == 0:
+					stone = line
+					mark = "HOLD"
+					break
+	elif not taught and state == Phase.PLAY:
 		for i in range(start, model.platforms.size()):
 			var corner: RunModel.Platform = model.platforms[i]
 			if corner.corner:
@@ -971,6 +1072,12 @@ func _clear_trail() -> void:
 	trail_world.clear()
 	trail.clear_points()
 	trail_core.clear_points()
+
+
+func _clear_floaters() -> void:
+	floaters.clear()
+	for label in floater_labels:
+		label.visible = false
 
 
 func _update_trail() -> void:
@@ -1100,14 +1207,35 @@ func _update_hud(dt: float) -> void:
 	var top := _safe_top()
 	var bottom := _safe_bottom()
 	score_punch = lerpf(score_punch, 1.0, 1.0 - exp(-12.0 * dt))
-	title_label.visible = state == Phase.TITLE
-	kanji.visible = state == Phase.TITLE
-	title_hint.visible = state == Phase.TITLE
-	title_best.visible = state == Phase.TITLE and best > 0
-	var playing := state == Phase.PLAY or state == Phase.DYING or state == Phase.PAUSED
+	var menu := state == Phase.TITLE
+	title_label.visible = menu
+	kanji.visible = menu
+	title_hint.visible = menu
+	title_best.visible = menu and best > 0
+	start_button.visible = menu
+	tutorial_button.visible = menu
+	scores_button.visible = menu
+	var card := state == Phase.TUTORIAL and drill == ""
+	card_panel.visible = card
+	card_title.visible = card
+	card_body.visible = card
+	card_next.visible = card
+	card_back.visible = card and not lesson_done
+	var drilling := _drilling()
+	lesson_banner.visible = drilling
+	lesson_menu.visible = drilling
+	if drilling:
+		var banner := _drill_banner()
+		if lesson_banner.text != banner:
+			lesson_banner.text = banner
+	var board := state == Phase.SCORES
+	score_title.visible = board
+	score_list.visible = board
+	score_back.visible = board
+	var playing := state == Phase.PLAY or state == Phase.DYING or state == Phase.PAUSED or drilling
 	hud_score.visible = playing
-	hud_gate.visible = playing
-	hud_best.visible = playing and best > 0
+	hud_gate.visible = playing and not drilling
+	hud_best.visible = playing and best > 0 and not drilling
 	hud_combo.visible = playing and model.multiplier() > 1
 	var over := state == Phase.OVER
 	over_reason.visible = over
@@ -1123,6 +1251,8 @@ func _update_hud(dt: float) -> void:
 		dim_target = 0.38
 	elif state == Phase.PAUSED:
 		dim_target = 0.28
+	elif state == Phase.SCORES or (state == Phase.TUTORIAL and drill == ""):
+		dim_target = 0.42
 	dim_a = lerpf(dim_a, dim_target, 1.0 - exp(-8.0 * dt))
 	dimmer.color = Color(0, 0, 0, dim_a)
 	dimmer.size = vp
@@ -1133,11 +1263,11 @@ func _update_hud(dt: float) -> void:
 	kanji.position = Vector2((vp.x - 132.0) * 0.5, vp.y * 0.09 + 78.0)
 	kanji.size = Vector2(132, 64)
 	title_hint.modulate.a = 0.55 + 0.45 * (0.5 + 0.5 * sin(time * 2.4))
-	_place(title_hint, 0.0, vp.y - bottom - 78.0, vp.x, 36.0)
+	_place(title_hint, 0.0, vp.y * 0.09 + 150.0, vp.x, 36.0)
 	var best_text := "BEST  %d" % best
 	if title_best.text != best_text:
 		title_best.text = best_text
-	_place(title_best, 0.0, vp.y - bottom - 118.0, vp.x, 28.0)
+	_place_menu(vp, bottom)
 	_place(hud_score, 0.0, top + 6.0, vp.x, 96.0)
 	var shown := final_score if state == Phase.DYING or state == Phase.OVER else model.score
 	var shown_text := str(shown)
@@ -1191,6 +1321,12 @@ func _update_hud(dt: float) -> void:
 	_place(pause_hint, 0.0, vp.y * 0.40 + 58.0, vp.x, 32.0)
 	sound_button.position = Vector2(vp.x - _safe_right() - 56.0, top)
 	sound_button.size = Vector2(46, 46)
+	if card:
+		_place_card(vp, top, bottom)
+	if drilling:
+		_place_drill(vp, top, bottom)
+	if board:
+		_place_scores(vp, top, bottom)
 
 
 func _meta_line() -> String:
@@ -1210,7 +1346,7 @@ func _reason_copy(reason: String) -> String:
 		"bomb":
 			return "The bomb"
 		"line":
-			return "Let go"
+			return "Hold & Release"
 		_:
 			return "Off the edge"
 
@@ -1226,7 +1362,7 @@ func _layout_sockets(y: float, vp_x: float) -> void:
 	if socket_rings.is_empty():
 		return
 	set_left = maxf(0.0, set_left - get_process_delta_time())
-	var show := state != Phase.TITLE
+	var show := state == Phase.PLAY or state == Phase.DYING or state == Phase.PAUSED or state == Phase.OVER
 	var side := 26.0
 	var gap := 7.0
 	var row := side * 7.0 + gap * 6.0
@@ -1293,6 +1429,13 @@ func _sync_audio() -> void:
 		Phase.PLAY:
 			audio.mood = "play"
 			audio.intensity = clampf(model.speed / RunModel.MAX_SPEED, 0.0, 1.0)
+		Phase.TUTORIAL:
+			if drill != "":
+				audio.mood = "play"
+				audio.intensity = 0.35
+			else:
+				audio.mood = "title"
+				audio.intensity = 0.05
 		Phase.DYING:
 			audio.mood = "die"
 			audio.intensity = 0.2
@@ -1342,6 +1485,18 @@ func _load_save() -> void:
 	taught_jump = bool(cfg.get_value("save", "taught_jump", false))
 	taught_hold = bool(cfg.get_value("save", "taught_hold", false))
 	runs = int(cfg.get_value("save", "runs", 0))
+	scores.clear()
+	var packed: PackedStringArray = cfg.get_value("save", "scores", PackedStringArray())
+	for row in packed:
+		var parts := row.split(",", false, 1)
+		if parts.size() != 2:
+			continue
+		scores.append({"n": int(parts[0]), "at": int(parts[1])})
+	if scores.is_empty() and best > 0:
+		scores.append({"n": best, "at": 0})
+	elif not scores.is_empty():
+		_sort_scores()
+		best = maxi(best, int((scores[0] as Dictionary)["n"]))
 
 
 func _write_save() -> void:
@@ -1352,6 +1507,11 @@ func _write_save() -> void:
 	cfg.set_value("save", "taught_jump", taught_jump)
 	cfg.set_value("save", "taught_hold", taught_hold)
 	cfg.set_value("save", "runs", runs)
+	var packed := PackedStringArray()
+	for row in scores:
+		var item: Dictionary = row
+		packed.append("%d,%d" % [int(item["n"]), int(item["at"])])
+	cfg.set_value("save", "scores", packed)
 	cfg.save("user://hibana.cfg")
 
 
@@ -1592,6 +1752,219 @@ func _make_line(tail: Color, mid: Color, head: Color) -> Line2D:
 	return line
 
 
+func _drilling() -> bool:
+	return state == Phase.TUTORIAL and drill != ""
+
+
+func _open_tutorial() -> void:
+	state = Phase.TUTORIAL
+	lesson = 0
+	lesson_done = false
+	drill = ""
+	_show_lesson()
+
+
+func _show_lesson() -> void:
+	var page: Dictionary = LESSONS[lesson]
+	card_title.text = page["title"]
+	card_body.text = page["body"]
+	card_next.text = page["next"]
+
+
+func _on_card_next() -> void:
+	if lesson_done:
+		_show_title()
+		return
+	if lesson < LESSONS.size() - 1:
+		lesson += 1
+		_show_lesson()
+		return
+	_begin_drill("turn")
+
+
+func _on_card_back() -> void:
+	if lesson > 0 and not lesson_done:
+		lesson -= 1
+		_show_lesson()
+		return
+	_show_title()
+
+
+func _show_done() -> void:
+	lesson_done = true
+	drill = ""
+	card_title.text = "That's the run"
+	card_body.text = "You can turn, hop a bomb, and clear a Hold & Release line."
+	card_next.text = "Done"
+
+
+func _begin_drill(kind: String) -> void:
+	drill = kind
+	drill_wait = 0.0
+	drill_retry = 0.0
+	model.setup(1, kind)
+	_clear_trail()
+	ignite.clear()
+	_clear_floaters()
+	_snap_camera()
+	audio.begin_run()
+
+
+func _advance_drill(dt: float) -> void:
+	drill_retry = maxf(0.0, drill_retry - dt)
+	if not model.drill_passed():
+		return
+	drill_wait += dt
+	if drill_wait >= 0.65:
+		_next_drill()
+
+
+func _next_drill() -> void:
+	if drill == "turn":
+		_begin_drill("bomb")
+	elif drill == "bomb":
+		_begin_drill("line")
+	else:
+		_show_done()
+
+
+func _fail_drill() -> void:
+	model.setup(1, drill)
+	_clear_trail()
+	ignite.clear()
+	_clear_floaters()
+	_snap_camera()
+	drill_wait = 0.0
+	drill_retry = 1.6
+	audio.begin_run()
+	trauma = 0.35
+	flash_a = maxf(flash_a, 0.28)
+
+
+func _drill_banner() -> String:
+	if model.drill_passed():
+		return "Nice."
+	if drill_retry > 0.0:
+		return "Try again."
+	match drill:
+		"turn":
+			return "Tap near the middle of the bend."
+		"bomb":
+			return "Tap the stone before the bomb."
+		"line":
+			return "Hold from the chevron. Release on the ring."
+	return ""
+
+
+func _show_title() -> void:
+	var was_tutorial := model.tutorial
+	state = Phase.TITLE
+	drill = ""
+	lesson = 0
+	lesson_done = false
+	drill_wait = 0.0
+	drill_retry = 0.0
+	if was_tutorial:
+		model.setup(_fresh_seed())
+		_clear_trail()
+		ignite.clear()
+		_clear_floaters()
+		_snap_camera()
+	audio.mood = "title"
+
+
+func _open_scores() -> void:
+	state = Phase.SCORES
+	_refresh_score_list()
+
+
+func _record_score(n: int) -> void:
+	if n <= 0:
+		return
+	scores.append({"n": n, "at": int(Time.get_unix_time_from_system())})
+	_sort_scores()
+	if scores.size() > 10:
+		scores.resize(10)
+	best = int((scores[0] as Dictionary)["n"])
+
+
+func _sort_scores() -> void:
+	scores.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["n"]) != int(b["n"]):
+			return int(a["n"]) > int(b["n"])
+		return int(a["at"]) > int(b["at"])
+	)
+
+
+func _refresh_score_list() -> void:
+	if scores.is_empty():
+		score_list.text = "No runs yet."
+		return
+	var lines: PackedStringArray = []
+	for i in scores.size():
+		var row: Dictionary = scores[i]
+		lines.append("%d     %d     %s" % [i + 1, int(row["n"]), _when(int(row["at"]))])
+	score_list.text = "\n".join(lines)
+
+
+func _when(at: int) -> String:
+	if at <= 0:
+		return "—"
+	var d := Time.get_datetime_dict_from_unix_time(at)
+	return "%d %s %d  %02d:%02d" % [int(d["day"]), MONTHS[int(d["month"]) - 1], int(d["year"]), int(d["hour"]), int(d["minute"])]
+
+
+func _place_menu(vp: Vector2, bottom: float) -> void:
+	var w := minf(280.0, vp.x - 80.0)
+	var x := (vp.x - w) * 0.5
+	var stack := 52.0 * 3.0 + 14.0 * 2.0
+	var y := minf(vp.y * 0.66, vp.y - bottom - stack - 8.0)
+	_place(title_best, 0.0, y - 34.0, vp.x, 28.0)
+	var h := 52.0
+	var gap := 14.0
+	_place_button(start_button, x, y, w, h)
+	_place_button(tutorial_button, x, y + h + gap, w, h)
+	_place_button(scores_button, x, y + (h + gap) * 2.0, w, h)
+
+
+func _place_card(vp: Vector2, top: float, bottom: float) -> void:
+	_place(card_title, 28.0, top + 18.0, vp.x - 56.0, 44.0)
+	var body_top := top + 70.0
+	var buttons_top := vp.y - bottom - 156.0
+	var width := vp.x - 64.0
+	card_body.position = Vector2(32.0, body_top)
+	card_body.size = Vector2(width, 1.0)
+	var text_h := maxf(card_body.get_minimum_size().y, 48.0)
+	var room := maxf(48.0, buttons_top - body_top - 20.0)
+	var body_h := minf(text_h, room)
+	card_body.size = Vector2(width, body_h)
+	card_panel.position = Vector2(16.0, top + 6.0)
+	card_panel.size = Vector2(vp.x - 32.0, body_top + body_h - (top + 6.0) + 16.0)
+	var w := minf(240.0, vp.x - 80.0)
+	var x := (vp.x - w) * 0.5
+	_place_button(card_next, x, buttons_top, w, 52.0)
+	_place_button(card_back, x, buttons_top + 62.0, w, 44.0)
+
+
+func _place_drill(vp: Vector2, top: float, bottom: float) -> void:
+	_place_button(lesson_menu, 16.0, top, 96.0, 40.0)
+	_place(lesson_banner, 24.0, vp.y - bottom - 80.0, vp.x - 48.0, 56.0)
+
+
+func _place_scores(vp: Vector2, top: float, bottom: float) -> void:
+	_place(score_title, 24.0, top + 16.0, vp.x - 48.0, 44.0)
+	var w := minf(240.0, vp.x - 80.0)
+	var x := (vp.x - w) * 0.5
+	var back_y := vp.y - bottom - 72.0
+	_place(score_list, 36.0, top + 72.0, vp.x - 72.0, maxf(160.0, back_y - top - 96.0))
+	_place_button(score_back, x, back_y, w, 52.0)
+
+
+func _place_button(button: Button, x: float, y: float, w: float, h: float) -> void:
+	button.position = Vector2(x, y)
+	button.size = Vector2(w, h)
+
+
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 20
@@ -1643,6 +2016,38 @@ func _build_hud() -> void:
 	sound_button.modulate = Color(1, 1, 1, 0.8)
 	sound_button.pressed.connect(_on_sound_pressed)
 	hud.add_child(sound_button)
+	start_button = _menu_button("Start", true)
+	start_button.pressed.connect(_start_run)
+	tutorial_button = _menu_button("Tutorial", false)
+	tutorial_button.pressed.connect(_open_tutorial)
+	scores_button = _menu_button("High scores", false)
+	scores_button.pressed.connect(_open_scores)
+	card_panel = Panel.new()
+	card_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_panel.visible = false
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(0.03, 0.04, 0.08, 0.88)
+	plate.set_corner_radius_all(14)
+	card_panel.add_theme_stylebox_override("panel", plate)
+	hud.add_child(card_panel)
+	card_title = _label("", font_bold, 28, CREAM, 6)
+	card_body = _label("", font_med, 18, CREAM, 4)
+	card_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	card_next = _menu_button("Next", true)
+	card_next.pressed.connect(_on_card_next)
+	card_back = _menu_button("Back", false)
+	card_back.pressed.connect(_on_card_back)
+	lesson_banner = _label("", font_med, 18, CREAM, 5)
+	lesson_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lesson_menu = _menu_button("Menu", false)
+	lesson_menu.pressed.connect(_show_title)
+	score_title = _label("High scores", font_bold, 28, CREAM, 6)
+	score_list = _label("", font_med, 18, CREAM, 4)
+	score_list.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	score_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	score_back = _menu_button("Back", false)
+	score_back.pressed.connect(_show_title)
 	socket_at.resize(7)
 	for i in 7:
 		var ring := TextureRect.new()
@@ -1682,4 +2087,32 @@ func _label(text: String, font: Font, size: int, color: Color, outline: int) -> 
 	label.label_settings = settings
 	hud.add_child(label)
 	return label
+
+
+func _menu_button(text: String, gold: bool) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.visible = false
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.16, 0.11, 0.05, 0.94) if gold else Color(0.06, 0.07, 0.10, 0.88)
+	normal.border_color = Color("E8C36A") if gold else CREAM
+	normal.set_border_width_all(2)
+	normal.set_corner_radius_all(8)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.12, 0.13, 0.18, 0.94)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.18, 0.14, 0.10, 0.96)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("focus", normal)
+	button.add_theme_font_override("font", font_med)
+	button.add_theme_font_size_override("font_size", 20)
+	button.add_theme_color_override("font_color", CREAM)
+	button.add_theme_color_override("font_hover_color", GOLD)
+	button.add_theme_color_override("font_pressed_color", GOLD)
+	hud.add_child(button)
+	return button
 

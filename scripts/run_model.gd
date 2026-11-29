@@ -45,6 +45,10 @@ var cleared: int = 0
 var next_index: int = 1
 var death_reason: String = ""
 var seed_value: int = 0
+## A practice track. It does not grow, and it runs slower than a real gate.
+var tutorial: bool = false
+## The stone index the drill is teaching. Passing it means the lesson landed.
+var drill_mark: int = -1
 
 var _rng := RandomNumberGenerator.new()
 var _gx: float = 0.0
@@ -102,7 +106,7 @@ class Platform:
 	var exit: float = 1.0
 
 
-func setup(new_seed: int) -> void:
+func setup(new_seed: int, drill_kind: String = "") -> void:
 	platforms.clear()
 	px = 0.0
 	pz = 0.0
@@ -141,8 +145,72 @@ func setup(new_seed: int) -> void:
 	line_end_z = -1.0
 	seed_value = new_seed
 	_rng.seed = new_seed
+	tutorial = false
+	drill_mark = -1
 	_mark_gates()
+	if drill_kind != "":
+		tutorial = true
+		_build_drill(drill_kind)
+		return
 	_ensure(12.0)
+
+
+func drill_passed() -> bool:
+	return tutorial and drill_mark >= 0 and next_index > drill_mark
+
+
+func _build_drill(kind: String) -> void:
+	_gx = 0.0
+	_gz = 0.0
+	var heading := 1.0
+	match kind:
+		"turn":
+			for _i in 4:
+				_drill_stone(heading, false)
+			var bend := _drill_stone(heading, true)
+			bend.exit = -heading
+			heading = -heading
+			for _i in 5:
+				_drill_stone(heading, false)
+			drill_mark = bend.i
+		"bomb":
+			for _i in 4:
+				_drill_stone(heading, false)
+			var bomb := _drill_stone(heading, false)
+			bomb.bomb = true
+			var land := _drill_stone(heading, false)
+			for _i in 4:
+				_drill_stone(heading, false)
+			drill_mark = land.i
+		"line":
+			for _i in 3:
+				_drill_stone(heading, false)
+			var end_stone: Platform = null
+			for k in 3:
+				var stone := _drill_stone(heading, false)
+				stone.line_id = 1
+				stone.line_at = k
+				end_stone = stone
+			for _i in 4:
+				_drill_stone(heading, false)
+			drill_mark = end_stone.i
+	speed = 1.55
+
+
+func _drill_stone(heading: float, bend: bool) -> Platform:
+	if not platforms.is_empty():
+		_gx += heading * SPACING
+		_gz += SPACING
+	var stone := Platform.new()
+	stone.i = platforms.size()
+	stone.x = _gx
+	stone.z = _gz
+	stone.lat = heading
+	stone.exit = heading
+	stone.r = 1.14
+	stone.corner = bend
+	platforms.append(stone)
+	return stone
 
 
 func flip() -> void:
@@ -305,9 +373,10 @@ func _integrate(h: float, events: Array) -> void:
 	if line_hold != 0 and not holding and pz < line_end_z - 0.50:
 		_die(events, "line")
 		return
-	_ensure(pz + LOOKAHEAD)
+	if not tutorial:
+		_ensure(pz + LOOKAHEAD)
 	run_time += h
-	speed = _speed_for(gate)
+	speed = 1.55 if tutorial else _speed_for(gate)
 	px += lat * speed * h
 	pz += speed * h
 	if _support_at(px, pz) < 0:
@@ -555,6 +624,8 @@ func _riding_steer() -> bool:
 
 
 func _ensure(limit_z: float) -> void:
+	if tutorial:
+		return
 	var guard := 0
 	while (platforms.is_empty() or _gz < limit_z) and guard < 80:
 		guard += 1
