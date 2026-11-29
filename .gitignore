@@ -1,4 +1,6 @@
 .godot/
+rust/target/
+rust/dist/
 android/
 *.translation
 export/

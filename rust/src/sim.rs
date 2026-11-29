@@ -1,0 +1,1292 @@
+//! The track. Ported from the Godot run model: the spark moves forward in z
+//! and sideways in x at the same rate. A tap flips the sign of x. Stones are
+//! diamonds. A centered flip at a bend stays on the stones.
+
+use std::collections::HashMap;
+
+pub const SPACING: f32 = 1.0;
+pub const SUPPORT_EPS: f32 = 0.03;
+pub const MAX_SPEED: f32 = 5.15;
+pub const BASE_SPEED: f32 = 2.22;
+pub const GATE_SPEEDS: [f32; 7] = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15];
+pub const GATE_BARS: [i32; 7] = [1, 2, 4, 6, 8, 12, 16];
+pub const PERFECT_DIST: f32 = 0.34;
+pub const NEAR_DIST: f32 = 0.52;
+pub const LOOKAHEAD: f32 = 16.0;
+pub const SUBSTEP: f32 = 0.004;
+pub const FORK_LEN: i32 = 6;
+pub const FORK_GAP: i32 = 32;
+pub const FORK_FIRST: i32 = 20;
+pub const GEM_SCORE: i32 = 50;
+pub const SET_SCORE: i32 = 1000;
+pub const GEM_KINDS: usize = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Death {
+    Early,
+    Late,
+    Bomb,
+    Line,
+    Edge,
+}
+
+impl Death {
+    pub fn code(self) -> &'static str {
+        match self {
+            Death::Early => "early",
+            Death::Late => "late",
+            Death::Bomb => "bomb",
+            Death::Line => "line",
+            Death::Edge => "edge",
+        }
+    }
+
+    pub fn copy(self) -> &'static str {
+        match self {
+            Death::Early => "Too soon",
+            Death::Late => "Too late",
+            Death::Bomb => "The bomb",
+            Death::Line => "Hold & Release",
+            Death::Edge => "Off the edge",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Land { index: i32, x: f32, z: f32, corner: bool },
+    Perfect { combo: i32, x: f32, z: f32 },
+    Near { x: f32, z: f32 },
+    Break,
+    Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
+    Hop { x: f32, z: f32 },
+    Line { x: f32, z: f32 },
+    Lantern { x: f32, z: f32 },
+    Gate { gate: i32, x: f32, z: f32 },
+    Blaze { x: f32, z: f32 },
+    Die { reason: Death },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    None,
+    Hop,
+    Line,
+    Flip,
+}
+
+#[derive(Clone, Debug)]
+pub struct Platform {
+    pub i: i32,
+    pub x: f32,
+    pub z: f32,
+    pub r: f32,
+    pub corner: bool,
+    pub choice: bool,
+    pub lantern: bool,
+    pub gem: bool,
+    pub gem_color: i32,
+    pub bomb: bool,
+    pub line_id: i32,
+    pub line_at: i32,
+    pub alt: Option<Box<Platform>>,
+    pub turn_from: f32,
+    pub gate_to: i32,
+    pub lat: f32,
+    pub exit: f32,
+}
+
+impl Platform {
+    fn blank(i: i32) -> Self {
+        Self {
+            i,
+            x: 0.0,
+            z: 0.0,
+            r: 1.1,
+            corner: false,
+            choice: false,
+            lantern: false,
+            gem: false,
+            gem_color: -1,
+            bomb: false,
+            line_id: 0,
+            line_at: 0,
+            alt: None,
+            turn_from: 0.0,
+            gate_to: 0,
+            lat: 1.0,
+            exit: 1.0,
+        }
+    }
+}
+
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self { state: seed | 1 }
+    }
+
+    fn u32(&mut self) -> u32 {
+        self.state = self.state.wrapping_add(0xA076_1D64_78BD_642F);
+        let t = u128::from(self.state) * u128::from(self.state ^ 0xE703_7ED1_A0B4_28DB);
+        ((t >> 64) ^ t) as u32
+    }
+
+    fn range_i(&mut self, lo: i32, hi: i32) -> i32 {
+        if hi <= lo {
+            return lo;
+        }
+        lo + (self.u32() % (hi - lo + 1) as u32) as i32
+    }
+
+    fn f32(&mut self) -> f32 {
+        (self.u32() >> 8) as f32 / (1u32 << 24) as f32
+    }
+}
+
+pub struct Run {
+    pub platforms: Vec<Platform>,
+    pub px: f32,
+    pub pz: f32,
+    pub lat: f32,
+    pub speed: f32,
+    pub run_time: f32,
+    pub gate: i32,
+    pub alive: bool,
+    pub score: i32,
+    pub combo: i32,
+    pub max_combo: i32,
+    pub perfects: i32,
+    pub lanterns: i32,
+    pub gem_filled: [bool; GEM_KINDS],
+    pub cleared: i32,
+    pub next_index: i32,
+    pub death_reason: Death,
+    pub seed_value: u64,
+    pub tutorial: bool,
+    pub drill_mark: i32,
+    pub hopping: bool,
+    pub hop_from_z: f32,
+    pub hop_to_z: f32,
+    pub hop_bomb_i: i32,
+    pub holding: bool,
+    pub line_hold: i32,
+    pub line_end_z: f32,
+    rng: Rng,
+    gx: f32,
+    gz: f32,
+    glat: f32,
+    left: i32,
+    leg_i: i32,
+    recent_short: i32,
+    corner_count: i32,
+    fork_at: i32,
+    leg_start: usize,
+    line_serial: i32,
+    flip_x: f32,
+    flip_z: f32,
+    flip_valid: bool,
+    pending_death: Option<Death>,
+    gate_at_stone: HashMap<i32, i32>,
+    bot_aim_z: f32,
+    bot_aim_exit: f32,
+    bot_aim_ok: bool,
+}
+
+impl Run {
+    pub fn new(seed: u64, drill: &str) -> Self {
+        let mut run = Self {
+            platforms: Vec::new(),
+            px: 0.0,
+            pz: 0.0,
+            lat: 1.0,
+            speed: BASE_SPEED,
+            run_time: 0.0,
+            gate: 0,
+            alive: true,
+            score: 0,
+            combo: 0,
+            max_combo: 0,
+            perfects: 0,
+            lanterns: 0,
+            gem_filled: [false; GEM_KINDS],
+            cleared: 0,
+            next_index: 1,
+            death_reason: Death::Edge,
+            seed_value: seed,
+            tutorial: false,
+            drill_mark: -1,
+            hopping: false,
+            hop_from_z: 0.0,
+            hop_to_z: 0.0,
+            hop_bomb_i: -1,
+            holding: false,
+            line_hold: 0,
+            line_end_z: -1.0,
+            rng: Rng::new(seed),
+            gx: 0.0,
+            gz: 0.0,
+            glat: 1.0,
+            left: 0,
+            leg_i: 0,
+            recent_short: 0,
+            corner_count: 0,
+            fork_at: FORK_FIRST,
+            leg_start: 0,
+            line_serial: 1,
+            flip_x: 0.0,
+            flip_z: 0.0,
+            flip_valid: false,
+            pending_death: None,
+            gate_at_stone: HashMap::new(),
+            bot_aim_z: 0.0,
+            bot_aim_exit: 0.0,
+            bot_aim_ok: false,
+        };
+        run.mark_gates();
+        if !drill.is_empty() {
+            run.tutorial = true;
+            run.build_drill(drill);
+        } else {
+            run.ensure(12.0);
+        }
+        run
+    }
+
+    pub fn multiplier(&self) -> i32 {
+        self.combo + 1
+    }
+
+    pub fn gem_kinds_filled(&self) -> i32 {
+        self.gem_filled.iter().filter(|h| **h).count() as i32
+    }
+
+    pub fn drill_passed(&self) -> bool {
+        self.tutorial && self.drill_mark >= 0 && self.next_index > self.drill_mark
+    }
+
+    pub fn hop_lift(&self) -> f32 {
+        if !self.hopping || self.hop_to_z <= self.hop_from_z {
+            return 0.0;
+        }
+        let u = ((self.pz - self.hop_from_z) / (self.hop_to_z - self.hop_from_z)).clamp(0.0, 1.0);
+        (u * std::f32::consts::PI).sin()
+    }
+
+    pub fn flip(&mut self) {
+        if !self.alive || self.hopping {
+            return;
+        }
+        self.lat = -self.lat;
+        self.flip_x = self.px;
+        self.flip_z = self.pz;
+        self.flip_valid = true;
+    }
+
+    pub fn cancel_flip(&mut self) {
+        self.lat = -self.lat;
+        self.flip_valid = false;
+    }
+
+    pub fn set_holding(&mut self, down: bool) {
+        self.holding = down;
+        if down || !self.alive || self.line_hold == 0 {
+            return;
+        }
+        if self.pz < self.line_end_z - 0.50 {
+            self.pending_death = Some(Death::Line);
+        }
+    }
+
+    pub fn press(&mut self) -> Action {
+        if !self.alive || self.hopping {
+            return Action::None;
+        }
+        self.ensure(self.pz + 8.0);
+        if self.try_hop() {
+            return Action::Hop;
+        }
+        if self.try_line() {
+            return Action::Line;
+        }
+        self.flip();
+        Action::Flip
+    }
+
+    /// Plays bombs and hold-lines, then flips on the beat. Used by the tutorial
+    /// check and by `?bot=1`.
+    pub fn bot_tick(&mut self, dt: f32) {
+        self.clear_hazards();
+        if self.hopping {
+            return;
+        }
+        if !self.bot_aim_ok || self.lat * self.bot_aim_exit > 0.0 {
+            if let Some((z, exit)) = self.next_corner(self.pz - 0.25, self.riding_steer()) {
+                self.bot_aim_z = z;
+                self.bot_aim_exit = exit;
+                self.bot_aim_ok = true;
+            } else {
+                self.bot_aim_ok = false;
+            }
+        }
+        if !self.bot_aim_ok || self.lat * self.bot_aim_exit > 0.0 {
+            return;
+        }
+        let target = self.bot_aim_z;
+        if self.pz < target && self.pz + self.speed * dt.max(0.012) >= target {
+            self.flip();
+            self.bot_aim_ok = false;
+        }
+    }
+
+    pub fn clear_hazards(&mut self) {
+        if !self.alive {
+            return;
+        }
+        self.ensure(self.pz + 8.0);
+        if self.line_hold != 0 && self.pz >= self.line_end_z - 0.45 {
+            self.set_holding(false);
+        }
+        if self.hopping {
+            return;
+        }
+        if self.bomb_window().is_some() {
+            self.press();
+            return;
+        }
+        if self.line_hold == 0 && self.line_window().is_some() {
+            self.set_holding(true);
+            self.press();
+        }
+    }
+
+    pub fn step(&mut self, dt: f32) -> Vec<Event> {
+        let mut events = Vec::new();
+        if !self.alive {
+            return events;
+        }
+        let mut left = dt;
+        while left > 0.0 && self.alive {
+            let h = left.min(SUBSTEP);
+            self.integrate(h, &mut events);
+            left -= h;
+        }
+        events
+    }
+
+    pub fn bars_for(i: i32) -> i32 {
+        if (i as usize) < GATE_BARS.len() {
+            GATE_BARS[i as usize]
+        } else {
+            16
+        }
+    }
+
+    pub fn speed_for(i: i32) -> f32 {
+        if (i as usize) >= GATE_SPEEDS.len() {
+            MAX_SPEED
+        } else {
+            GATE_SPEEDS[i as usize]
+        }
+    }
+
+    pub fn gate_stone(g: i32) -> i32 {
+        let mut idx = 0;
+        for i in 0..g.max(0) {
+            idx += Self::bars_for(i) * 16;
+        }
+        idx
+    }
+
+    fn mark_gates(&mut self) {
+        self.gate_at_stone.clear();
+        let mut idx = 0;
+        for g in 1..65 {
+            idx += Self::bars_for(g - 1) * 16;
+            self.gate_at_stone.insert(idx, g);
+        }
+    }
+
+    fn build_drill(&mut self, kind: &str) {
+        self.gx = 0.0;
+        self.gz = 0.0;
+        let mut heading = 1.0;
+        match kind {
+            "turn" => {
+                for _ in 0..4 {
+                    self.drill_stone(heading, false);
+                }
+                let bend = self.drill_stone(heading, true);
+                self.platforms[bend].exit = -heading;
+                heading = -heading;
+                for _ in 0..5 {
+                    self.drill_stone(heading, false);
+                }
+                self.drill_mark = bend as i32;
+            }
+            "bomb" => {
+                for _ in 0..4 {
+                    self.drill_stone(heading, false);
+                }
+                let bomb = self.drill_stone(heading, false);
+                self.platforms[bomb].bomb = true;
+                let land = self.drill_stone(heading, false);
+                for _ in 0..4 {
+                    self.drill_stone(heading, false);
+                }
+                self.drill_mark = land as i32;
+            }
+            "line" => {
+                for _ in 0..3 {
+                    self.drill_stone(heading, false);
+                }
+                let mut end_stone = 0;
+                for k in 0..3 {
+                    let stone = self.drill_stone(heading, false);
+                    self.platforms[stone].line_id = 1;
+                    self.platforms[stone].line_at = k;
+                    end_stone = stone;
+                }
+                for _ in 0..4 {
+                    self.drill_stone(heading, false);
+                }
+                self.drill_mark = end_stone as i32;
+            }
+            _ => {}
+        }
+        self.speed = 1.55;
+    }
+
+    fn drill_stone(&mut self, heading: f32, bend: bool) -> usize {
+        if !self.platforms.is_empty() {
+            self.gx += heading * SPACING;
+            self.gz += SPACING;
+        }
+        let mut stone = Platform::blank(self.platforms.len() as i32);
+        stone.x = self.gx;
+        stone.z = self.gz;
+        stone.lat = heading;
+        stone.exit = heading;
+        stone.r = 1.14;
+        stone.corner = bend;
+        self.platforms.push(stone);
+        self.platforms.len() - 1
+    }
+
+    fn integrate(&mut self, h: f32, events: &mut Vec<Event>) {
+        if let Some(why) = self.pending_death.take() {
+            self.die(events, why);
+            return;
+        }
+        if self.line_hold != 0 && !self.holding && self.pz < self.line_end_z - 0.50 {
+            self.die(events, Death::Line);
+            return;
+        }
+        if !self.tutorial {
+            self.ensure(self.pz + LOOKAHEAD);
+        }
+        self.run_time += h;
+        self.speed = if self.tutorial { 1.55 } else { Self::speed_for(self.gate) };
+        self.px += self.lat * self.speed * h;
+        self.pz += self.speed * h;
+        if self.support_at(self.px, self.pz) < 0 {
+            self.die(events, self.classify());
+            return;
+        }
+        while self.alive
+            && (self.next_index as usize) < self.platforms.len()
+            && self.platforms[self.next_index as usize].z <= self.pz
+        {
+            let idx = self.next_index as usize;
+            let main_x = self.platforms[idx].x;
+            let main_z = self.platforms[idx].z;
+            let chosen = self.stone_here(idx, self.px, self.pz);
+            let Some(p_i) = chosen else {
+                self.die(events, self.classify());
+                return;
+            };
+            let (bomb, line_id, line_at, x, z) = self.stone_bits(idx, p_i);
+            if bomb {
+                if self.hopping && self.hop_bomb_i == self.stone_index(idx, p_i) {
+                    events.push(Event::Hop { x, z });
+                    self.next_index += 1;
+                    self.cleared = self.next_index - 1;
+                    continue;
+                }
+                self.die(events, Death::Bomb);
+                return;
+            }
+            if line_id != 0 && line_at > 0 && self.line_hold != line_id {
+                self.die(events, Death::Line);
+                return;
+            }
+            let done = line_id != 0 && line_at == 2 && self.line_hold == line_id;
+            self.award(idx, p_i, events);
+            if done {
+                events.push(Event::Line { x, z });
+                self.line_hold = 0;
+            }
+            let _ = (main_x, main_z);
+            self.next_index += 1;
+            self.cleared = self.next_index - 1;
+        }
+        if self.hopping && self.pz >= self.hop_to_z {
+            self.hopping = false;
+        }
+    }
+
+    fn stone_index(&self, main: usize, which: StonePick) -> i32 {
+        match which {
+            StonePick::Main => self.platforms[main].i,
+            StonePick::Alt => self.platforms[main].alt.as_ref().map(|a| a.i).unwrap_or(self.platforms[main].i),
+        }
+    }
+
+    fn stone_bits(&self, main: usize, which: StonePick) -> (bool, i32, i32, f32, f32) {
+        let p = match which {
+            StonePick::Main => &self.platforms[main],
+            StonePick::Alt => self.platforms[main].alt.as_ref().unwrap(),
+        };
+        (p.bomb, p.line_id, p.line_at, p.x, p.z)
+    }
+
+    fn award(&mut self, main: usize, which: StonePick, events: &mut Vec<Event>) {
+        let snapshot = match which {
+            StonePick::Main => self.platforms[main].clone(),
+            StonePick::Alt => (**self.platforms[main].alt.as_ref().unwrap()).clone(),
+        };
+        events.push(Event::Land {
+            index: snapshot.i,
+            x: snapshot.x,
+            z: snapshot.z,
+            corner: snapshot.corner,
+        });
+        let mut gained = 1;
+        if snapshot.lantern {
+            gained += 2;
+            self.lanterns += 1;
+            events.push(Event::Lantern { x: snapshot.x, z: snapshot.z });
+        }
+        let mut bonus = 0;
+        if snapshot.gem_color >= 0 {
+            bonus += GEM_SCORE;
+            let color = snapshot.gem_color as usize;
+            let fresh = color < GEM_KINDS && !self.gem_filled[color];
+            if fresh {
+                self.gem_filled[color] = true;
+            }
+            let completed = fresh && self.gem_kinds_filled() == GEM_KINDS as i32;
+            if completed {
+                bonus += SET_SCORE;
+                self.gem_filled = [false; GEM_KINDS];
+            }
+            events.push(Event::Gem {
+                x: snapshot.x,
+                z: snapshot.z,
+                color: snapshot.gem_color,
+                fresh,
+                set: completed,
+            });
+        }
+        if (snapshot.choice && self.turned_here(&snapshot)) || self.counts_as_corner(&snapshot) {
+            self.score_corner(&snapshot, events);
+        }
+        self.score += gained * self.multiplier() + bonus;
+        if snapshot.gate_to > self.gate {
+            self.gate = snapshot.gate_to;
+            self.speed = Self::speed_for(self.gate);
+            events.push(Event::Gate {
+                gate: self.gate + 1,
+                x: snapshot.x,
+                z: snapshot.z,
+            });
+        }
+    }
+
+    fn turned_here(&self, p: &Platform) -> bool {
+        self.flip_valid && (self.flip_z - p.z).abs() <= p.r * 0.72 && self.lat * p.exit > 0.0
+    }
+
+    fn score_corner(&mut self, p: &Platform, events: &mut Vec<Event>) {
+        let matched = self.flip_valid
+            && (self.flip_z - p.z).abs() <= p.r * 0.72
+            && self.lat * p.exit > 0.0;
+        if !matched {
+            if self.combo > 0 {
+                events.push(Event::Break);
+            }
+            self.combo = 0;
+            return;
+        }
+        let dist = ((self.flip_x - p.x).powi(2) + (self.flip_z - p.z).powi(2)).sqrt();
+        self.flip_valid = false;
+        if dist <= PERFECT_DIST {
+            self.combo += 1;
+            if self.combo > self.max_combo {
+                self.max_combo = self.combo;
+            }
+            self.perfects += 1;
+            events.push(Event::Perfect {
+                combo: self.combo,
+                x: p.x,
+                z: p.z,
+            });
+            if self.combo % 5 == 0 {
+                events.push(Event::Blaze { x: p.x, z: p.z });
+            }
+        } else {
+            if dist >= NEAR_DIST {
+                events.push(Event::Near { x: p.x, z: p.z });
+            }
+            if self.combo > 0 {
+                events.push(Event::Break);
+            }
+            self.combo = 0;
+        }
+    }
+
+    fn die(&mut self, events: &mut Vec<Event>, reason: Death) {
+        if !self.alive {
+            return;
+        }
+        self.alive = false;
+        self.death_reason = reason;
+        events.push(Event::Die { reason });
+    }
+
+    fn classify(&self) -> Death {
+        if self.flip_valid {
+            let near = self.nearest_stone(self.flip_x, self.flip_z);
+            let fi = (self.flip_z.round() as i32).clamp(0, self.platforms.len() as i32 - 1) as usize;
+            let fp = near.unwrap_or((fi, false));
+            let (corner, turn_from, z, r) = self.pick_fields(fp.0, fp.1);
+            let arrival_ok = approx0(turn_from) || approx(self.arrival_lat(z, r), turn_from);
+            if !corner || !arrival_ok {
+                let ahead = self.next_corner_index(fp.0);
+                if let Some(a) = ahead {
+                    if self.platforms[a].z - self.flip_z > 0.45 {
+                        return Death::Early;
+                    }
+                }
+            } else if self.flip_z > z + r * 0.40 {
+                return Death::Late;
+            } else if self.flip_z < z - r * 0.48 {
+                return Death::Early;
+            }
+        }
+        if let Some((z, exit)) = self.corner_near(self.pz) {
+            if self.lat * exit < 0.0 && self.pz + 0.15 >= z {
+                return Death::Late;
+            }
+        }
+        Death::Edge
+    }
+
+    fn pick_fields(&self, main: usize, alt: bool) -> (bool, f32, f32, f32) {
+        let p = if alt {
+            self.platforms[main].alt.as_ref().unwrap()
+        } else {
+            &self.platforms[main]
+        };
+        (p.corner, p.turn_from, p.z, p.r)
+    }
+
+    fn arrival_lat(&self, z: f32, r: f32) -> f32 {
+        if self.flip_valid && (self.flip_z - z).abs() <= r * 0.72 {
+            -self.lat
+        } else {
+            self.lat
+        }
+    }
+
+    fn counts_as_corner(&self, p: &Platform) -> bool {
+        if !p.corner {
+            return false;
+        }
+        if approx0(p.turn_from) {
+            return true;
+        }
+        approx(self.arrival_lat(p.z, p.r), p.turn_from)
+    }
+
+    fn corner_near(&self, z: f32) -> Option<(f32, f32)> {
+        if self.platforms.is_empty() {
+            return None;
+        }
+        let i = (z.round() as i32).clamp(0, self.platforms.len() as i32 - 1) as usize;
+        let mut best_d = 99.0;
+        let mut best: Option<(f32, f32)> = None;
+        let from = i.saturating_sub(4);
+        let to = (i + 5).min(self.platforms.len());
+        for j in from..to {
+            for alt in [false, true] {
+                let Some(p) = self.stone_ref(j, alt) else { continue };
+                if !p.corner {
+                    continue;
+                }
+                let d = (p.z - z).abs() + (p.x - self.px).abs() * 0.15;
+                if d < best_d {
+                    best_d = d;
+                    best = Some((p.z, p.exit));
+                }
+            }
+        }
+        best
+    }
+
+    fn nearest_stone(&self, x: f32, z: f32) -> Option<(usize, bool)> {
+        if self.platforms.is_empty() {
+            return None;
+        }
+        let i = (z.round() as i32).clamp(0, self.platforms.len() as i32 - 1) as usize;
+        let mut best_d = 99.0;
+        let mut best = None;
+        let from = i.saturating_sub(4);
+        let to = (i + 5).min(self.platforms.len());
+        for j in from..to {
+            for alt in [false, true] {
+                let Some(p) = self.stone_ref(j, alt) else { continue };
+                let d = (x - p.x).abs() + (z - p.z).abs();
+                if d < best_d {
+                    best_d = d;
+                    best = Some((j, alt));
+                }
+            }
+        }
+        best
+    }
+
+    fn next_corner_index(&self, start_i: usize) -> Option<usize> {
+        self.platforms.iter().enumerate().skip(start_i).find(|(_, p)| p.corner).map(|(i, _)| i)
+    }
+
+    fn next_corner(&self, from_z: f32, steer: bool) -> Option<(f32, f32)> {
+        let start = (from_z.floor() as i32).max(0) as usize;
+        for i in start..self.platforms.len() {
+            let main = &self.platforms[i];
+            if steer {
+                if let Some(arm) = &main.alt {
+                    if arm.corner && arm.z >= from_z - 0.08 {
+                        return Some((arm.z, arm.exit));
+                    }
+                    continue;
+                }
+            }
+            if main.corner && main.z >= from_z - 0.08 {
+                if steer && !approx0(main.turn_from) {
+                    continue;
+                }
+                return Some((main.z, main.exit));
+            }
+        }
+        None
+    }
+
+    pub fn next_corner_stone(&self, from_z: f32) -> Option<&Platform> {
+        let steer = self.riding_steer();
+        let start = (from_z.floor() as i32).max(0) as usize;
+        for i in start..self.platforms.len() {
+            let main = &self.platforms[i];
+            if steer {
+                if let Some(arm) = &main.alt {
+                    if arm.corner && arm.z >= from_z - 0.08 {
+                        return Some(arm);
+                    }
+                    continue;
+                }
+            }
+            if main.corner && main.z >= from_z - 0.08 {
+                if steer && !approx0(main.turn_from) {
+                    continue;
+                }
+                return Some(main);
+            }
+        }
+        None
+    }
+
+    fn riding_steer(&self) -> bool {
+        if self.platforms.is_empty() {
+            return false;
+        }
+        let i = (self.pz.round() as i32).clamp(0, self.platforms.len() as i32 - 1) as usize;
+        let from = i.saturating_sub(1);
+        let to = (i + 4).min(self.platforms.len());
+        for j in from..to {
+            let main = &self.platforms[j];
+            let Some(arm) = &main.alt else { continue };
+            let steer_d = (self.px - arm.x).abs() + (self.pz - arm.z).abs();
+            let stay_d = (self.px - main.x).abs() + (self.pz - main.z).abs();
+            if steer_d + 0.08 < stay_d {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn support_at(&self, x: f32, z: f32) -> i32 {
+        if self.platforms.is_empty() {
+            return -1;
+        }
+        let i = (z.round() as i32).clamp(0, self.platforms.len() as i32 - 1) as usize;
+        let from = i.saturating_sub(3);
+        let to = (i + 4).min(self.platforms.len());
+        for j in from..to {
+            if self.on_stone(&self.platforms[j], x, z) {
+                return j as i32;
+            }
+            if let Some(alt) = &self.platforms[j].alt {
+                if self.on_stone(alt, x, z) {
+                    return j as i32;
+                }
+            }
+        }
+        -1
+    }
+
+    fn on_stone(&self, p: &Platform, x: f32, z: f32) -> bool {
+        (x - p.x).abs() + (z - p.z).abs() <= p.r + SUPPORT_EPS
+    }
+
+    fn stone_here(&self, main: usize, x: f32, z: f32) -> Option<StonePick> {
+        let mut best: Option<StonePick> = None;
+        let mut best_d = 99.0;
+        for alt in [false, true] {
+            let Some(p) = self.stone_ref(main, alt) else { continue };
+            let d = (x - p.x).abs() + (z - p.z).abs();
+            if d <= p.r + SUPPORT_EPS + 0.12 && d < best_d {
+                best = Some(if alt { StonePick::Alt } else { StonePick::Main });
+                best_d = d;
+            }
+        }
+        best
+    }
+
+    fn stone_ref(&self, main: usize, alt: bool) -> Option<&Platform> {
+        if alt {
+            self.platforms.get(main).and_then(|p| p.alt.as_deref())
+        } else {
+            self.platforms.get(main)
+        }
+    }
+
+    fn ensure(&mut self, limit_z: f32) {
+        if self.tutorial {
+            return;
+        }
+        let mut guard = 0;
+        while (self.platforms.is_empty() || self.gz < limit_z) && guard < 80 {
+            guard += 1;
+            if !self.platforms.is_empty() && self.platforms.len() == self.fork_at as usize {
+                if self.fork_fits(self.platforms.len() as i32) {
+                    self.place_fork();
+                    continue;
+                }
+                self.fork_at += 1;
+            }
+            if self.left <= 0 {
+                if !self.platforms.is_empty() {
+                    self.glat = -self.glat;
+                    let prev = self.platforms.len() - 1;
+                    if self.platforms[prev].corner {
+                        self.platforms[prev].exit = self.glat;
+                    }
+                }
+                self.left = self.roll_leg();
+                self.leg_i += 1;
+                self.leg_start = self.platforms.len();
+            }
+            if !self.platforms.is_empty() {
+                self.gx += self.glat * SPACING;
+                self.gz += SPACING;
+            }
+            let mut p = Platform::blank(self.platforms.len() as i32);
+            p.x = self.gx;
+            p.z = self.gz;
+            p.lat = self.glat;
+            p.exit = self.glat;
+            p.corner = self.left == 1;
+            p.r = radius_for(p.i);
+            if p.corner {
+                self.corner_count += 1;
+                if self.corner_count % 7 == 0 {
+                    p.lantern = true;
+                    p.r = 1.40_f32.min(p.r + 0.24);
+                }
+            }
+            p.gate_to = self.gate_at_stone.get(&p.i).copied().unwrap_or(0);
+            let corner_i = p.i;
+            let is_corner = p.corner;
+            self.platforms.push(p);
+            self.left -= 1;
+            if is_corner {
+                self.maybe_hazard(corner_i);
+            }
+        }
+    }
+
+    fn fork_fits(&self, start: i32) -> bool {
+        if start < FORK_FIRST {
+            return false;
+        }
+        if self.gate_at_stone.contains_key(&(start - 1)) {
+            return false;
+        }
+        for k in 0..FORK_LEN {
+            if self.gate_at_stone.contains_key(&(start + k)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn place_fork(&mut self) {
+        let decision = self.platforms.len() - 1;
+        let mut h = self.platforms[decision].lat;
+        if approx0(h) {
+            h = self.glat;
+        }
+        self.platforms[decision].corner = false;
+        self.platforms[decision].choice = true;
+        self.platforms[decision].exit = -h;
+        let x0 = self.platforms[decision].x;
+        let z0 = self.platforms[decision].z;
+        let stay_steps = [1, 2, 3, 2, 1, 0];
+        let steer_steps = [-1, -2, -3, -2, -1, 0];
+        let stay_head = [h, h, h, -h, -h, -h];
+        let steer_head = [-h, -h, -h, h, h];
+        let gem_on_steer = self.rng.f32() < 0.5;
+        let color = self.rng.range_i(0, GEM_KINDS as i32 - 1);
+        let start = self.platforms.len() as i32;
+        for n in 0..FORK_LEN as usize {
+            let mut p = Platform::blank(self.platforms.len() as i32);
+            p.x = x0 + stay_steps[n] as f32 * h;
+            p.z = z0 + (n as f32 + 1.0);
+            p.lat = stay_head[n];
+            p.exit = stay_head[n];
+            p.r = radius_for(p.i);
+            if n == 2 {
+                p.corner = true;
+                p.exit = -h;
+            } else if n == FORK_LEN as usize - 1 {
+                p.corner = true;
+                p.exit = h;
+                p.turn_from = -h;
+            }
+            if n == 2 && !gem_on_steer {
+                p.gem = true;
+                p.gem_color = color;
+            }
+            p.gate_to = self.gate_at_stone.get(&p.i).copied().unwrap_or(0);
+            self.platforms.push(p);
+            let placed = self.platforms.len() - 1;
+            self.gx = self.platforms[placed].x;
+            self.gz = self.platforms[placed].z;
+            if n >= FORK_LEN as usize - 1 {
+                continue;
+            }
+            let mut arm = Platform::blank(self.platforms[placed].i);
+            arm.x = x0 + steer_steps[n] as f32 * h;
+            arm.z = self.platforms[placed].z;
+            arm.lat = steer_head[n];
+            arm.exit = steer_head[n];
+            arm.r = self.platforms[placed].r;
+            if n == 2 {
+                arm.corner = true;
+                arm.exit = h;
+                arm.gem = gem_on_steer;
+                if gem_on_steer {
+                    arm.gem_color = color;
+                }
+            }
+            self.platforms[placed].alt = Some(Box::new(arm));
+        }
+        self.glat = h;
+        self.left = self.roll_leg();
+        self.leg_i += 1;
+        self.leg_start = self.platforms.len();
+        self.fork_at = start + FORK_GAP;
+    }
+
+    fn gate_of_stone(&self, i: i32) -> i32 {
+        let mut g = 0;
+        while g < 80 && Self::gate_stone(g + 1) <= i {
+            g += 1;
+        }
+        g
+    }
+
+    fn hazard_chance(g: i32) -> f32 {
+        (0.10 + g as f32 * 0.08).clamp(0.0, 0.60)
+    }
+
+    fn maybe_hazard(&mut self, corner_i: i32) {
+        let straights = corner_i - self.leg_start as i32;
+        if straights < 3 {
+            return;
+        }
+        let mut windows = Vec::new();
+        for s in 0..(straights - 2) {
+            let a = self.leg_start as i32 + s;
+            if self.window_ok(a) {
+                windows.push(a);
+            }
+        }
+        if windows.is_empty() {
+            return;
+        }
+        let g = self.gate_of_stone(windows[0] + 1);
+        if self.rng.f32() > Self::hazard_chance(g) {
+            return;
+        }
+        let a = windows[self.rng.range_i(0, windows.len() as i32 - 1) as usize];
+        if self.rng.f32() < 0.5 {
+            self.platforms[(a + 1) as usize].bomb = true;
+            return;
+        }
+        let id = self.line_serial;
+        self.line_serial += 1;
+        for k in 0..3 {
+            let stone = &mut self.platforms[(a + k) as usize];
+            stone.line_id = id;
+            stone.line_at = k;
+        }
+    }
+
+    fn window_ok(&self, a: i32) -> bool {
+        if self.blocked(a) || self.blocked(a + 1) || self.blocked(a + 2) {
+            return false;
+        }
+        let s0 = &self.platforms[a as usize];
+        let s1 = &self.platforms[(a + 1) as usize];
+        let s2 = &self.platforms[(a + 2) as usize];
+        approx(s0.lat, s1.lat) && approx(s1.lat, s2.lat)
+    }
+
+    fn blocked(&self, i: i32) -> bool {
+        if i < 0 || i as usize >= self.platforms.len() {
+            return true;
+        }
+        let p = &self.platforms[i as usize];
+        if p.corner || p.choice || p.bomb || p.line_id != 0 {
+            return true;
+        }
+        if p.gem || p.gem_color >= 0 || p.alt.is_some() {
+            return true;
+        }
+        if p.gate_to > 0 || self.gate_at_stone.contains_key(&i) {
+            return true;
+        }
+        if !approx0(p.turn_from) {
+            return true;
+        }
+        if i == self.fork_at - 1 {
+            return true;
+        }
+        if i >= self.fork_at && i < self.fork_at + FORK_LEN {
+            return true;
+        }
+        false
+    }
+
+    fn bomb_window(&self) -> Option<i32> {
+        if self.platforms.is_empty() {
+            return None;
+        }
+        let i0 = (self.pz.floor() as i32 - 1).max(0) as usize;
+        let i1 = (i0 + 6).min(self.platforms.len());
+        for j in i0..i1 {
+            let p = &self.platforms[j];
+            if !p.bomb || p.i <= 0 {
+                continue;
+            }
+            if self.pz >= p.z - 0.02 {
+                continue;
+            }
+            let takeoff = &self.platforms[(p.i - 1) as usize];
+            if self.on_stone(takeoff, self.px, self.pz) {
+                return Some(p.i);
+            }
+        }
+        None
+    }
+
+    fn line_window(&self) -> Option<i32> {
+        if self.line_hold != 0 || self.platforms.is_empty() {
+            return None;
+        }
+        let i0 = (self.pz.floor() as i32 - 1).max(0) as usize;
+        let i1 = (i0 + 5).min(self.platforms.len());
+        for j in i0..i1 {
+            let p = &self.platforms[j];
+            if p.line_id == 0 || p.line_at != 0 {
+                continue;
+            }
+            if self.next_index > p.i + 1 {
+                continue;
+            }
+            if self.on_stone(p, self.px, self.pz) {
+                return Some(p.i);
+            }
+        }
+        None
+    }
+
+    fn try_hop(&mut self) -> bool {
+        let Some(bomb_i) = self.bomb_window() else { return false };
+        if bomb_i + 1 >= self.platforms.len() as i32 {
+            return false;
+        }
+        self.hopping = true;
+        self.hop_bomb_i = bomb_i;
+        self.hop_from_z = self.pz;
+        self.hop_to_z = self.platforms[(bomb_i + 1) as usize].z;
+        true
+    }
+
+    fn try_line(&mut self) -> bool {
+        let Some(start) = self.line_window() else { return false };
+        if start + 2 >= self.platforms.len() as i32 {
+            return false;
+        }
+        self.line_hold = self.platforms[start as usize].line_id;
+        self.line_end_z = self.platforms[(start + 2) as usize].z;
+        true
+    }
+
+    fn roll_leg(&mut self) -> i32 {
+        const SCRIPTED: [i32; 3] = [3, 3, 2];
+        if (self.leg_i as usize) < SCRIPTED.len() {
+            self.recent_short = 0;
+            return SCRIPTED[self.leg_i as usize];
+        }
+        let count = self.platforms.len();
+        let (opts, weights): (&[i32], &[i32]) = if count < 18 {
+            (&[2, 3, 4, 5], &[1, 4, 4, 2])
+        } else if count < 48 {
+            (&[1, 2, 3, 4, 5], &[2, 4, 4, 3, 1])
+        } else {
+            (&[1, 2, 3, 4], &[4, 4, 3, 2])
+        };
+        let mut n = pick(&mut self.rng, opts, weights);
+        if n <= 1 && self.recent_short >= 2 {
+            n = 2;
+        }
+        self.recent_short = if n <= 1 { self.recent_short + 1 } else { 0 };
+        n
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StonePick {
+    Main,
+    Alt,
+}
+
+fn radius_for(idx: i32) -> f32 {
+    let t = (idx as f32 / 90.0).clamp(0.0, 1.0);
+    1.14 + (1.045 - 1.14) * t
+}
+
+fn approx0(v: f32) -> bool {
+    v.abs() < 1.0e-4
+}
+
+fn approx(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1.0e-4
+}
+
+fn pick(rng: &mut Rng, opts: &[i32], weights: &[i32]) -> i32 {
+    let total: i32 = weights.iter().sum();
+    let r = rng.range_i(1, total);
+    let mut acc = 0;
+    for (i, opt) in opts.iter().enumerate() {
+        acc += weights[i];
+        if r <= acc {
+            return *opt;
+        }
+    }
+    *opts.last().unwrap_or(&2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_for(drill: &str, seconds: f32, bot: bool) -> Run {
+        let mut run = Run::new(1, drill);
+        let steps = (seconds / (1.0 / 60.0)) as i32;
+        for _ in 0..steps {
+            if bot && run.alive {
+                run.bot_tick(1.0 / 60.0);
+            }
+            if run.alive {
+                let _ = run.step(1.0 / 60.0);
+            }
+        }
+        run
+    }
+
+    #[test]
+    fn turn_drill_perfect_passes() {
+        let run = run_for("turn", 8.0, true);
+        assert!(run.drill_passed(), "alive={} reason={:?} idx={}", run.alive, run.death_reason, run.next_index);
+        assert!(run.perfects >= 1);
+    }
+
+    #[test]
+    fn missing_the_bend_falls() {
+        let run = run_for("turn", 6.0, false);
+        assert!(!run.alive);
+    }
+
+    #[test]
+    fn bomb_drill_hops() {
+        let run = run_for("bomb", 8.0, true);
+        assert!(run.drill_passed(), "alive={} reason={:?}", run.alive, run.death_reason);
+    }
+
+    #[test]
+    fn line_drill_holds() {
+        let run = run_for("line", 8.0, true);
+        assert!(run.drill_passed(), "alive={} reason={:?} hold={}", run.alive, run.death_reason, run.line_hold);
+    }
+
+    #[test]
+    fn early_release_breaks_the_line() {
+        let mut run = Run::new(1, "line");
+        // Reach the chevron, press, then release immediately.
+        for _ in 0..400 {
+            if !run.alive {
+                break;
+            }
+            if run.line_hold == 0 {
+                if run.line_window().is_some() {
+                    run.set_holding(true);
+                    assert_eq!(run.press(), Action::Line);
+                    run.set_holding(false);
+                }
+            }
+            let _ = run.step(1.0 / 60.0);
+        }
+        assert!(!run.alive);
+        assert_eq!(run.death_reason, Death::Line);
+    }
+
+    #[test]
+    fn a_generated_run_survives_under_the_bot() {
+        let run = run_for("", 20.0, true);
+        assert!(run.alive, "died {:?} at z {}", run.death_reason, run.pz);
+        assert!(run.perfects > 3, "perfects {}", run.perfects);
+        assert!(run.score > 10);
+    }
+
+    #[test]
+    fn reason_code_for_the_line_stays_line() {
+        assert_eq!(Death::Line.code(), "line");
+        assert_eq!(Death::Line.copy(), "Hold & Release");
+    }
+}

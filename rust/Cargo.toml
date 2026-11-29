@@ -1,0 +1,62 @@
+[package]
+name = "hibana"
+version = "1.0.0"
+edition = "2021"
+description = "HIBANA, a one-tap arcade game for the browser. WebGPU on iOS Safari is Metal."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "hibana-native"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1.18", features = ["derive"] }
+web-time = "1"
+fontdue = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+wgpu = "23"
+winit = "0.30"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "BiquadFilterNode",
+    "BiquadFilterType",
+    "CanvasRenderingContext2d",
+    "console",
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "GainNode",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "Location",
+    "OscillatorNode",
+    "OscillatorType",
+    "Storage",
+    "Window",
+] }
+wgpu = { version = "23", features = ["webgl"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
