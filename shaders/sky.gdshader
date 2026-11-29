@@ -41,7 +41,7 @@ void fragment() {
 	float g = hash(floor(uv * vec2(180.0, 260.0) + vec2(TIME * 12.0, 0.0))) - 0.5;
 	col += g * grain_amt;
 	vec2 q = (uv - vec2(0.5, 0.42)) * vec2(1.15, 1.02);
-	float vig = smoothstep(0.42, 1.28, length(q));
-	col *= mix(1.0, 0.42, vig);
+	float vig = smoothstep(0.72, 1.45, length(q));
+	col *= mix(1.0, 0.84, vig);
 	COLOR = vec4(col, 1.0);
 }
