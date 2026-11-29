@@ -36,7 +36,6 @@ Tap, click, or Space works the same as in the desktop build. The first tap also 
 | --- | --- |
 | Tap, click, or Space | Veer at a bend. Tap the stone before a bomb to hop it. Hold across a light line. On the title and the result screen, this starts the next run. |
 | Esc | Pause while you are running |
-| M, or the speaker | Mute |
 
 The first bend is marked **TAP** until you clear one. After that, the path itself is the tell: veer as you reach the corner stone.
 

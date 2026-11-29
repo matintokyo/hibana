@@ -391,21 +391,6 @@ def make_kanji() -> Image.Image:
     return img
 
 
-def make_speaker(muted: bool) -> Image.Image:
-    w = h = 128
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    col = (246, 241, 231, 255)
-    d.polygon([(22, 52), (22, 76), (44, 76), (68, 98), (68, 30), (44, 52)], fill=col)
-    if muted:
-        d.line((78, 46, 110, 82), fill=col, width=6)
-        d.line((110, 46, 78, 82), fill=col, width=6)
-    else:
-        d.arc((70, 40, 100, 88), 300, 60, fill=col, width=5)
-        d.arc((78, 30, 116, 98), 300, 60, fill=col, width=5)
-    return img
-
-
 def make_icon(tile: Image.Image) -> Image.Image:
     w = h = 256
     img = Image.new("RGBA", (w, h), (0, 0, 0, 255))
@@ -828,8 +813,6 @@ def main() -> None:
     save(make_grain(), "grain.png")
     kanji = make_kanji()
     save(kanji, "kanji.png")
-    save(make_speaker(False), "speaker_on.png")
-    save(make_speaker(True), "speaker_off.png")
     for name, pal in PALETTES.items():
         save(make_arch(pal["lo"], pal["hi"], pal["edge"]), f"arch_{name}.png")
     save(make_icon(tile), "icon.png")
