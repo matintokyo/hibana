@@ -73,6 +73,35 @@ fn bass_at(step: i32, gate: i32) -> f32 {
     hz
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_bar_puts_the_bass_on_the_kicks_and_the_offbeats() {
+        for step in 0..16 {
+            let hz = bass_at(step, 0);
+            if step % 2 == 0 {
+                assert!(hz > 0.0, "step {step} is a bass note");
+            } else {
+                assert_eq!(hz, 0.0, "step {step} is a rest");
+            }
+        }
+        assert_eq!(bass_at(0, 0), 110.0);
+        assert_eq!(bass_at(2, 0), 165.0);
+        assert_ne!(drums_at(0, 0) & KICK, 0);
+        assert_ne!(drums_at(2, 0) & HAT, 0);
+    }
+
+    #[test]
+    fn every_speed_keeps_a_bass_line() {
+        for gate in 0..7 {
+            let notes = (0..16).filter(|step| bass_at(*step, gate) > 0.0).count();
+            assert!(notes >= 4, "gate {gate} has {notes} bass notes");
+        }
+    }
+}
+
 pub struct Audio {
     #[cfg(target_arch = "wasm32")]
     inner: Option<Web>,
@@ -119,16 +148,19 @@ struct Web {
     ctx: web_sys::AudioContext,
     master: web_sys::GainNode,
     noise: web_sys::AudioBuffer,
-    bass: web_sys::OscillatorNode,
-    bass_octave: web_sys::OscillatorNode,
-    bass_gain: web_sys::GainNode,
-    bass_octave_gain: web_sys::GainNode,
-    /// Held for the whole session. The gain is what turns the tone on and off,
-    /// so a finished line cannot leave a voice running in the audio graph.
-    line: web_sys::OscillatorNode,
-    line_fifth: web_sys::OscillatorNode,
-    line_gain: web_sys::GainNode,
-    line_fifth_gain: web_sys::GainNode,
+    /// The latest bass pair, so a pause can cut it. Each note is a new voice.
+    bass: std::cell::RefCell<Vec<web_sys::GainNode>>,
+    /// Created on the first press, after Safari has allowed sound. The gain
+    /// is what turns the tone off, so the oscillator is not left running.
+    line: std::cell::RefCell<Option<LineVoice>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct LineVoice {
+    _osc: web_sys::OscillatorNode,
+    _fifth_osc: web_sys::OscillatorNode,
+    gain: web_sys::GainNode,
+    fifth: web_sys::GainNode,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -139,22 +171,12 @@ impl Web {
         master.gain().set_value(0.85);
         master.connect_with_audio_node(&ctx.destination()).ok()?;
         let noise = noise_buffer(&ctx)?;
-        let (bass, bass_gain) = voice(&ctx, &master, 110.0)?;
-        let (bass_octave, bass_octave_gain) = voice(&ctx, &master, 220.0)?;
-        let (line, line_gain) = voice(&ctx, &master, 659.25)?;
-        let (line_fifth, line_fifth_gain) = voice(&ctx, &master, 988.0)?;
         Some(Self {
             ctx,
             master,
             noise,
-            bass,
-            bass_octave,
-            bass_gain,
-            bass_octave_gain,
-            line,
-            line_fifth,
-            line_gain,
-            line_fifth_gain,
+            bass: std::cell::RefCell::new(Vec::new()),
+            line: std::cell::RefCell::new(None),
         })
     }
 
@@ -294,28 +316,43 @@ impl Web {
     }
 
     fn bass_note(&self, hz: f32) {
-        self.bass.frequency().set_value(hz);
-        self.bass_octave.frequency().set_value(hz * 2.0);
-        // set_value is immediate. A ramp that starts from a zero gain is
-        // dropped by Safari, which is why the bass line was silent.
-        self.pluck(&self.bass_gain, 0.10);
-        self.pluck(&self.bass_octave_gain, 0.032);
+        // A new voice per note. An oscillator started while the page is still
+        // silent stays silent on Safari after the context resumes, which is
+        // why a standing bass never came through. The phase also starts at
+        // zero, matching the original score.
+        let mut live = Vec::new();
+        if let Some(gain) = self.pulse(hz, 0.10) {
+            live.push(gain);
+        }
+        if let Some(gain) = self.pulse(hz * 2.0, 0.032) {
+            live.push(gain);
+        }
+        *self.bass.borrow_mut() = live;
     }
 
-    fn pluck(&self, gain: &web_sys::GainNode, level: f32) {
+    fn pulse(&self, hz: f32, level: f32) -> Option<web_sys::GainNode> {
+        let osc = self.ctx.create_oscillator().ok()?;
+        let gain = self.ctx.create_gain().ok()?;
+        osc.set_type(web_sys::OscillatorType::Sine);
+        osc.frequency().set_value(hz);
         let t = self.now();
-        let param = gain.gain();
-        let _ = param.cancel_scheduled_values(t);
-        param.set_value(level);
-        let _ = param.set_target_at_time(0.0, t, 1.0 / 12.0);
+        gain.gain().set_value(level);
+        let _ = gain.gain().set_value_at_time(level, t);
+        let _ = gain.gain().set_target_at_time(0.0, t, 1.0 / 12.0);
+        osc.connect_with_audio_node(&gain).ok()?;
+        gain.connect_with_audio_node(&self.master).ok()?;
+        osc.start_with_when(t).ok()?;
+        let _ = osc.stop_with_when(t + 0.5);
+        Some(gain)
     }
 
     fn silence_bass(&self) {
-        for gain in [&self.bass_gain, &self.bass_octave_gain] {
+        for gain in self.bass.borrow().iter() {
             let param = gain.gain();
             let _ = param.cancel_scheduled_values(self.now());
             param.set_value(0.0);
         }
+        self.bass.borrow_mut().clear();
     }
 
     fn kick(&self) {
@@ -334,8 +371,35 @@ impl Web {
     }
 
     fn start_line(&self) {
-        self.rise(&self.line_gain, 0.062);
-        self.rise(&self.line_fifth_gain, 0.028);
+        if self.line.borrow().is_none() {
+            let Some(voice) = self.line_voice() else { return };
+            *self.line.borrow_mut() = Some(voice);
+        }
+        let (gain, fifth) = {
+            let voice = self.line.borrow();
+            let Some(voice) = voice.as_ref() else { return };
+            (voice.gain.clone(), voice.fifth.clone())
+        };
+        self.rise(&gain, 0.062);
+        self.rise(&fifth, 0.028);
+    }
+
+    fn line_voice(&self) -> Option<LineVoice> {
+        let (osc, gain) = self.standing(659.25)?;
+        let (fifth_osc, fifth) = self.standing(988.0)?;
+        Some(LineVoice { _osc: osc, _fifth_osc: fifth_osc, gain, fifth })
+    }
+
+    fn standing(&self, hz: f32) -> Option<(web_sys::OscillatorNode, web_sys::GainNode)> {
+        let osc = self.ctx.create_oscillator().ok()?;
+        osc.set_type(web_sys::OscillatorType::Sine);
+        osc.frequency().set_value(hz);
+        let gain = self.ctx.create_gain().ok()?;
+        gain.gain().set_value(0.0);
+        osc.connect_with_audio_node(&gain).ok()?;
+        gain.connect_with_audio_node(&self.master).ok()?;
+        osc.start().ok()?;
+        Some((osc, gain))
     }
 
     fn rise(&self, gain: &web_sys::GainNode, level: f32) {
@@ -347,25 +411,14 @@ impl Web {
     }
 
     fn stop_line(&self) {
-        for gain in [&self.line_gain, &self.line_fifth_gain] {
+        let voice = self.line.borrow();
+        let Some(voice) = voice.as_ref() else { return };
+        for gain in [&voice.gain, &voice.fifth] {
             let param = gain.gain();
             let _ = param.cancel_scheduled_values(self.now());
             param.set_value(0.0);
         }
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn voice(ctx: &web_sys::AudioContext, master: &web_sys::GainNode, hz: f32) -> Option<(web_sys::OscillatorNode, web_sys::GainNode)> {
-    let osc = ctx.create_oscillator().ok()?;
-    osc.set_type(web_sys::OscillatorType::Sine);
-    osc.frequency().set_value(hz);
-    let gain = ctx.create_gain().ok()?;
-    gain.gain().set_value(0.0);
-    osc.connect_with_audio_node(&gain).ok()?;
-    gain.connect_with_audio_node(master).ok()?;
-    osc.start().ok()?;
-    Some((osc, gain))
 }
 
 #[cfg(target_arch = "wasm32")]
