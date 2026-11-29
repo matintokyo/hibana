@@ -1200,6 +1200,10 @@ function __wbg_get_imports() {
             const ret = arg0.lineNum;
             return ret;
         },
+        __wbg_linearRampToValueAtTime_289b54be2155764b: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = arg0.linearRampToValueAtTime(arg1, arg2);
+            return ret;
+        }, arguments); },
         __wbg_linkProgram_99848b73f1ebab5f: function(arg0, arg1) {
             arg0.linkProgram(arg1);
         },
@@ -1771,6 +1775,10 @@ function __wbg_get_imports() {
         __wbg_setStencilReference_7a98f054e2f31f54: function(arg0, arg1) {
             arg0.setStencilReference(arg1 >>> 0);
         },
+        __wbg_setTargetAtTime_fd83deea93cdc4fd: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg0.setTargetAtTime(arg1, arg2, arg3);
+            return ret;
+        }, arguments); },
         __wbg_setTimeout_01207b745d9585ca: function() { return handleError(function (arg0, arg1) {
             const ret = arg0.setTimeout(arg1);
             return ret;

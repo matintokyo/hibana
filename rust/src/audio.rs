@@ -120,7 +120,15 @@ struct Web {
     master: web_sys::GainNode,
     noise: web_sys::AudioBuffer,
     bass: web_sys::OscillatorNode,
+    bass_octave: web_sys::OscillatorNode,
     bass_gain: web_sys::GainNode,
+    bass_octave_gain: web_sys::GainNode,
+    /// Held for the whole session. The gain is what turns the tone on and off,
+    /// so a finished line cannot leave a voice running in the audio graph.
+    line: web_sys::OscillatorNode,
+    line_fifth: web_sys::OscillatorNode,
+    line_gain: web_sys::GainNode,
+    line_fifth_gain: web_sys::GainNode,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -131,14 +139,23 @@ impl Web {
         master.gain().set_value(0.85);
         master.connect_with_audio_node(&ctx.destination()).ok()?;
         let noise = noise_buffer(&ctx)?;
-        let bass = ctx.create_oscillator().ok()?;
-        bass.set_type(web_sys::OscillatorType::Sine);
-        let bass_gain = ctx.create_gain().ok()?;
-        bass_gain.gain().set_value(0.0);
-        bass.connect_with_audio_node(&bass_gain).ok()?;
-        bass_gain.connect_with_audio_node(&master).ok()?;
-        bass.start().ok()?;
-        Some(Self { ctx, master, noise, bass, bass_gain })
+        let (bass, bass_gain) = voice(&ctx, &master, 110.0)?;
+        let (bass_octave, bass_octave_gain) = voice(&ctx, &master, 220.0)?;
+        let (line, line_gain) = voice(&ctx, &master, 659.25)?;
+        let (line_fifth, line_fifth_gain) = voice(&ctx, &master, 988.0)?;
+        Some(Self {
+            ctx,
+            master,
+            noise,
+            bass,
+            bass_octave,
+            bass_gain,
+            bass_octave_gain,
+            line,
+            line_fifth,
+            line_gain,
+            line_fifth_gain,
+        })
     }
 
     fn unlock(&self) {
@@ -182,11 +199,12 @@ impl Web {
     fn play(&self, cue: Cue) {
         match cue {
             Cue::BeginRun | Cue::Title => {
-                self.bass_gain.gain().set_value(0.0);
+                self.silence_bass();
+                self.stop_line();
                 self.stone(0, 0);
             }
             Cue::Pause | Cue::Die => {
-                self.bass_gain.gain().set_value(0.0);
+                self.silence_bass();
                 self.stop_line();
                 if matches!(cue, Cue::Die) {
                     self.tone(360.0, 0.0, 0.42, 0.18);
@@ -250,11 +268,11 @@ impl Web {
             self.noise(0.0, 0.07, 0.075);
         } else if bits & HAT != 0 {
             self.noise(0.0, 0.03, 0.055);
-        } else if bits != 0 {
+        } else {
             self.noise(0.0, 0.025, 0.038);
         }
         if bits & KICK != 0 {
-            self.tone(156.0, 0.0, 0.10, 0.20);
+            self.kick();
             self.noise(0.0, 0.016, 0.055);
         }
         if bits & CLAP != 0 {
@@ -268,42 +286,86 @@ impl Web {
         }
         let hz = bass_at(step, gate);
         if hz > 0.0 {
-            self.bass.frequency().set_value(hz);
-            let t = self.now();
-            let _ = self.bass_gain.gain().cancel_scheduled_values(t);
-            let _ = self.bass_gain.gain().set_value_at_time(0.10, t);
-            let _ = self.bass_gain.gain().exponential_ramp_to_value_at_time(0.0001, t + 0.18);
+            self.bass_note(hz);
         }
         if variation(gate) == 3 && step == 0 {
             self.tone(523.0, 0.0, 0.09, 0.07);
         }
     }
 
-    fn start_line(&self) {
-        // The oscillator is owned by the graph. Replacing the slot drops the
-        // previous one, which Safari stops once it is unreachable.
-        self.stop_line();
+    fn bass_note(&self, hz: f32) {
+        self.bass.frequency().set_value(hz);
+        self.bass_octave.frequency().set_value(hz * 2.0);
+        // set_value is immediate. A ramp that starts from a zero gain is
+        // dropped by Safari, which is why the bass line was silent.
+        self.pluck(&self.bass_gain, 0.10);
+        self.pluck(&self.bass_octave_gain, 0.032);
+    }
+
+    fn pluck(&self, gain: &web_sys::GainNode, level: f32) {
+        let t = self.now();
+        let param = gain.gain();
+        let _ = param.cancel_scheduled_values(t);
+        param.set_value(level);
+        let _ = param.set_target_at_time(0.0, t, 1.0 / 12.0);
+    }
+
+    fn silence_bass(&self) {
+        for gain in [&self.bass_gain, &self.bass_octave_gain] {
+            let param = gain.gain();
+            let _ = param.cancel_scheduled_values(self.now());
+            param.set_value(0.0);
+        }
+    }
+
+    fn kick(&self) {
         let Ok(osc) = self.ctx.create_oscillator() else { return };
         let Ok(g) = self.ctx.create_gain() else { return };
         osc.set_type(web_sys::OscillatorType::Sine);
-        osc.frequency().set_value(659.25);
-        g.gain().set_value(0.0);
         let t = self.now();
-        let _ = g.gain().set_value_at_time(0.0001, t);
-        let _ = g.gain().exponential_ramp_to_value_at_time(0.05, t + 0.03);
+        osc.frequency().set_value(156.0);
+        let _ = osc.frequency().linear_ramp_to_value_at_time(36.0, t + 0.10);
+        g.gain().set_value(0.20);
+        let _ = g.gain().linear_ramp_to_value_at_time(0.0001, t + 0.10);
         let _ = osc.connect_with_audio_node(&g);
         let _ = g.connect_with_audio_node(&self.master);
-        let _ = osc.start();
-        // Store by leaking into a JS-side connection only. We keep the nodes
-        // alive through the AudioContext graph by holding them... we can't
-        // mutate self.line from &self. The gain node stays connected, and we
-        // stop it by ramping down from play(), which has &self. Without
-        // interior mutability the line tone is a short tone instead.
-        self.tone(659.25, 0.0, 0.35, 0.045);
-        let _ = (osc, g);
+        let _ = osc.start_with_when(t);
+        let _ = osc.stop_with_when(t + 0.12);
     }
 
-    fn stop_line(&self) {}
+    fn start_line(&self) {
+        self.rise(&self.line_gain, 0.062);
+        self.rise(&self.line_fifth_gain, 0.028);
+    }
+
+    fn rise(&self, gain: &web_sys::GainNode, level: f32) {
+        let t = self.now();
+        let param = gain.gain();
+        let _ = param.cancel_scheduled_values(t);
+        param.set_value(0.0001);
+        let _ = param.set_target_at_time(level, t, 0.03);
+    }
+
+    fn stop_line(&self) {
+        for gain in [&self.line_gain, &self.line_fifth_gain] {
+            let param = gain.gain();
+            let _ = param.cancel_scheduled_values(self.now());
+            param.set_value(0.0);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn voice(ctx: &web_sys::AudioContext, master: &web_sys::GainNode, hz: f32) -> Option<(web_sys::OscillatorNode, web_sys::GainNode)> {
+    let osc = ctx.create_oscillator().ok()?;
+    osc.set_type(web_sys::OscillatorType::Sine);
+    osc.frequency().set_value(hz);
+    let gain = ctx.create_gain().ok()?;
+    gain.gain().set_value(0.0);
+    osc.connect_with_audio_node(&gain).ok()?;
+    gain.connect_with_audio_node(master).ok()?;
+    osc.start().ok()?;
+    Some((osc, gain))
 }
 
 #[cfg(target_arch = "wasm32")]
