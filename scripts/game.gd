@@ -68,17 +68,22 @@ enum Phase { TITLE, PLAY, DYING, OVER, PAUSED, TUTORIAL, SCORES }
 const LESSONS: Array[Dictionary] = [
 	{
 		"title": "The spark",
-		"body": "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Step off and the run ends.",
+		"body": "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.",
 		"next": "Next",
 	},
 	{
 		"title": "Bends",
-		"body": "At a bend, tap near the middle of the corner stone.\n\nToo soon and you leave early. Too late and you miss the turn.",
+		"body": "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.",
 		"next": "Next",
 	},
 	{
 		"title": "Score",
-		"body": "Each stone scores 1 × your multiplier. The multiplier starts at ×1.\n\nA Perfect is a tap close to the center of a bend. It adds 1 to the multiplier. Five Perfects in a row is a Blaze.\n\nAn off-center turn, or a bend you miss, sets the multiplier back to ×1.\n\nA lantern bend scores 3 × the multiplier. A gem scores 50, and that 50 is not multiplied. All seven colors score 1000 more, then the set clears.\n\nA gate makes the track faster. It does not add points.",
+		"body": "Each stone scores 1 × your multiplier. The multiplier starts at ×1.\n\nA Perfect is a tap when the spark is at the middle of a bend. It adds 1 to the multiplier. Five Perfects in a row is a Blaze.\n\nA tap too early or too late, or a bend you miss, sets the multiplier back to ×1.",
+		"next": "Next",
+	},
+	{
+		"title": "Bonuses",
+		"body": "A lantern bend scores 3 × the multiplier. A gem scores 50, and that 50 is not multiplied. All seven colors score 1000 more, then the set clears.\n\nA gate makes the track faster. It does not add points.",
 		"next": "Next",
 	},
 	{
@@ -210,6 +215,7 @@ var card_next: Button
 var card_back: Button
 var lesson_banner: Label
 var lesson_menu: Button
+var score_panel: Panel
 var score_title: Label
 var score_list: Label
 var score_back: Button
@@ -233,6 +239,9 @@ var pause_hint: Label
 var sound_button: TextureButton
 var floaters: Array = []
 var floater_labels: Array[Label] = []
+var _web_safe := Vector4.ZERO
+var _web_dpr := 1.0
+var _web_safe_frame := -1
 
 
 func _ready() -> void:
@@ -1229,6 +1238,7 @@ func _update_hud(dt: float) -> void:
 		if lesson_banner.text != banner:
 			lesson_banner.text = banner
 	var board := state == Phase.SCORES
+	score_panel.visible = board
 	score_title.visible = board
 	score_list.visible = board
 	score_back.visible = board
@@ -1458,6 +1468,11 @@ func _safe_bottom() -> float:
 func _safe_right() -> float:
 	var vp := get_viewport_rect().size
 	var win := Vector2(DisplayServer.window_get_size())
+	if OS.has_feature("web"):
+		_read_web_safe()
+		if win.x > 1.0 and _web_dpr > 0.0:
+			return maxf(12.0, _web_safe.y * _web_dpr * (vp.x / win.x))
+		return 12.0
 	var screen := DisplayServer.get_display_safe_area()
 	if win.x <= 1.0:
 		return 18.0
@@ -1468,11 +1483,43 @@ func _safe_right() -> float:
 func _inset(top: bool) -> float:
 	var vp := get_viewport_rect().size
 	var win := Vector2(DisplayServer.window_get_size())
+	if OS.has_feature("web"):
+		_read_web_safe()
+		var css := _web_safe.x if top else _web_safe.z
+		if win.y > 1.0 and _web_dpr > 0.0:
+			return maxf(16.0, css * _web_dpr * (vp.y / win.y))
+		return 16.0
 	var screen := DisplayServer.get_display_safe_area()
 	if win.y <= 1.0:
 		return 26.0
 	var cut := float(screen.position.y) if top else float(win.y - (screen.position.y + screen.size.y))
 	return maxf(22.0, cut * (vp.y / win.y))
+
+
+func _read_web_safe() -> void:
+	if not OS.has_feature("web"):
+		return
+	var frame := Engine.get_process_frames()
+	if frame == _web_safe_frame:
+		return
+	_web_safe_frame = frame
+	var raw: Variant = JavaScriptBridge.eval("""
+		(function () {
+			var el = document.getElementById('hibana-safe');
+			var dpr = window.devicePixelRatio || 1;
+			if (!el) return '0,0,0,0,' + dpr;
+			var s = getComputedStyle(el);
+			var n = function (v) { var x = parseFloat(v); return isNaN(x) ? 0 : x; };
+			return [n(s.paddingTop), n(s.paddingRight), n(s.paddingBottom), n(s.paddingLeft), dpr].join(',');
+		})()
+	""", true)
+	if typeof(raw) != TYPE_STRING:
+		return
+	var parts := String(raw).split(",")
+	if parts.size() < 5:
+		return
+	_web_safe = Vector4(float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]))
+	_web_dpr = maxf(0.5, float(parts[4]))
 
 
 func _load_save() -> void:
@@ -1848,7 +1895,7 @@ func _drill_banner() -> String:
 		return "Try again."
 	match drill:
 		"turn":
-			return "Tap near the middle of the bend."
+			return "Tap when the spark is at the middle of the bend."
 		"bomb":
 			return "Tap the stone before the bomb."
 		"line":
@@ -1898,12 +1945,14 @@ func _sort_scores() -> void:
 
 func _refresh_score_list() -> void:
 	if scores.is_empty():
+		score_list.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		score_list.text = "No runs yet."
 		return
+	score_list.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var lines: PackedStringArray = []
 	for i in scores.size():
 		var row: Dictionary = scores[i]
-		lines.append("%d     %d     %s" % [i + 1, int(row["n"]), _when(int(row["at"]))])
+		lines.append("%d  %d  %s" % [i + 1, int(row["n"]), _when(int(row["at"]))])
 	score_list.text = "\n".join(lines)
 
 
@@ -1928,22 +1977,23 @@ func _place_menu(vp: Vector2, bottom: float) -> void:
 
 
 func _place_card(vp: Vector2, top: float, bottom: float) -> void:
-	_place(card_title, 28.0, top + 18.0, vp.x - 56.0, 44.0)
-	var body_top := top + 70.0
-	var buttons_top := vp.y - bottom - 156.0
+	var title_w := vp.x - _safe_right() - 88.0
+	_place(card_title, 24.0, top + 12.0, title_w, 56.0)
+	var body_top := top + 72.0
+	var buttons_top := vp.y - bottom - 124.0
 	var width := vp.x - 64.0
 	card_body.position = Vector2(32.0, body_top)
 	card_body.size = Vector2(width, 1.0)
-	var text_h := maxf(card_body.get_minimum_size().y, 48.0)
+	var text_h := maxf(_block_height(card_body, width), 48.0)
 	var room := maxf(48.0, buttons_top - body_top - 20.0)
 	var body_h := minf(text_h, room)
 	card_body.size = Vector2(width, body_h)
 	card_panel.position = Vector2(16.0, top + 6.0)
-	card_panel.size = Vector2(vp.x - 32.0, body_top + body_h - (top + 6.0) + 16.0)
+	card_panel.size = Vector2(vp.x - 32.0, body_top + body_h - (top + 6.0) + 8.0)
 	var w := minf(240.0, vp.x - 80.0)
 	var x := (vp.x - w) * 0.5
 	_place_button(card_next, x, buttons_top, w, 52.0)
-	_place_button(card_back, x, buttons_top + 62.0, w, 44.0)
+	_place_button(card_back, x, buttons_top + 58.0, w, 44.0)
 
 
 func _place_drill(vp: Vector2, top: float, bottom: float) -> void:
@@ -1952,12 +2002,34 @@ func _place_drill(vp: Vector2, top: float, bottom: float) -> void:
 
 
 func _place_scores(vp: Vector2, top: float, bottom: float) -> void:
-	_place(score_title, 24.0, top + 16.0, vp.x - 48.0, 44.0)
-	var w := minf(240.0, vp.x - 80.0)
-	var x := (vp.x - w) * 0.5
+	var title_w := vp.x - _safe_right() - 88.0
+	_place(score_title, 24.0, top + 12.0, title_w, 56.0)
+	var list_top := top + 78.0
+	var width := vp.x - 64.0
+	score_list.position = Vector2(32.0, list_top)
+	score_list.size = Vector2(width, 1.0)
+	var text_h := maxf(_block_height(score_list, width), 40.0)
 	var back_y := vp.y - bottom - 72.0
-	_place(score_list, 36.0, top + 72.0, vp.x - 72.0, maxf(160.0, back_y - top - 96.0))
-	_place_button(score_back, x, back_y, w, 52.0)
+	var room := maxf(40.0, back_y - list_top - 24.0)
+	var list_h := minf(text_h, room)
+	score_list.size = Vector2(width, list_h)
+	score_panel.position = Vector2(16.0, top + 6.0)
+	score_panel.size = Vector2(vp.x - 32.0, list_top + list_h - (top + 6.0) + 10.0)
+	var w := minf(240.0, vp.x - 80.0)
+	_place_button(score_back, (vp.x - w) * 0.5, back_y, w, 52.0)
+
+
+func _block_height(label: Label, width: float) -> float:
+	var settings := label.label_settings
+	if settings == null or settings.font == null or label.text == "":
+		return 40.0
+	var spacing := float(label.get_theme_constant("line_spacing"))
+	var raw := settings.font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, width, settings.font_size)
+	var line_h := settings.font.get_height(settings.font_size)
+	if line_h <= 1.0:
+		return raw.y
+	var lines := maxi(1, int(round(raw.y / line_h)))
+	return raw.y + spacing * float(lines - 1)
 
 
 func _place_button(button: Button, x: float, y: float, w: float, h: float) -> void:
@@ -2030,21 +2102,30 @@ func _build_hud() -> void:
 	plate.set_corner_radius_all(14)
 	card_panel.add_theme_stylebox_override("panel", plate)
 	hud.add_child(card_panel)
-	card_title = _label("", font_bold, 28, CREAM, 6)
-	card_body = _label("", font_med, 18, CREAM, 4)
+	card_title = _label("", font_bold, 36, CREAM, 8)
+	card_body = _label("", font_med, 24, CREAM, 6)
 	card_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	card_next = _menu_button("Next", true)
 	card_next.pressed.connect(_on_card_next)
 	card_back = _menu_button("Back", false)
 	card_back.pressed.connect(_on_card_back)
-	lesson_banner = _label("", font_med, 18, CREAM, 5)
+	lesson_banner = _label("", font_med, 24, CREAM, 6)
 	lesson_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lesson_menu = _menu_button("Menu", false)
 	lesson_menu.pressed.connect(_show_title)
-	score_title = _label("High scores", font_bold, 28, CREAM, 6)
-	score_list = _label("", font_med, 18, CREAM, 4)
+	score_panel = Panel.new()
+	score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	score_panel.visible = false
+	var score_plate := StyleBoxFlat.new()
+	score_plate.bg_color = Color(0.03, 0.04, 0.08, 0.88)
+	score_plate.set_corner_radius_all(14)
+	score_panel.add_theme_stylebox_override("panel", score_plate)
+	hud.add_child(score_panel)
+	score_title = _label("High scores", font_bold, 36, CREAM, 8)
+	score_list = _label("", font_med, 22, CREAM, 5)
 	score_list.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	score_list.add_theme_constant_override("line_spacing", 10)
 	score_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	score_back = _menu_button("Back", false)
 	score_back.pressed.connect(_show_title)

@@ -2,7 +2,10 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8">
-		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 		<title>Hibana</title>
 		<style>
 html, body, #canvas {
@@ -11,15 +14,36 @@ html, body, #canvas {
 	border: 0;
 }
 
-body {
-	color: #f6f1e7;
+html, body {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	height: 100dvh;
 	background-color: #06070e;
 	overflow: hidden;
+	overscroll-behavior: none;
 	touch-action: none;
+}
+
+body {
+	color: #f6f1e7;
 }
 
 #canvas {
 	display: block;
+	position: fixed;
+	inset: 0;
+}
+
+#hibana-safe {
+	position: fixed;
+	visibility: hidden;
+	pointer-events: none;
+	padding-top: env(safe-area-inset-top);
+	padding-right: env(safe-area-inset-right);
+	padding-bottom: env(safe-area-inset-bottom);
+	padding-left: env(safe-area-inset-left);
 }
 
 #canvas:focus {
@@ -88,6 +112,7 @@ body {
 
 	</head>
 	<body>
+		<div id="hibana-safe"></div>
 		<canvas id="canvas">
 			Your browser does not support the canvas tag.
 		</canvas>
@@ -104,7 +129,43 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1464284,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1466476,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+// Phones keep the audio context suspended until a gesture. Remember every
+// context the engine opens, and let the home screen start the music.
+(function () {
+	const contexts = [];
+	function hook(name) {
+		const Native = window[name];
+		if (typeof Native !== 'function') {
+			return;
+		}
+		function Wrapped() {
+			const ctx = Reflect.construct(Native, arguments);
+			contexts.push(ctx);
+			return ctx;
+		}
+		Wrapped.prototype = Native.prototype;
+		Object.setPrototypeOf(Wrapped, Native);
+		window[name] = Wrapped;
+	}
+	hook('AudioContext');
+	hook('webkitAudioContext');
+	window.__hibanaResume = function () {
+		const jobs = [];
+		for (const ctx of contexts) {
+			if (ctx.state !== 'running') {
+				jobs.push(ctx.resume());
+			}
+		}
+		return Promise.all(jobs);
+	};
+	window.__hibanaHasAudio = function () {
+		return contexts.length > 0;
+	};
+	window.__hibanaAudioReady = function () {
+		return contexts.length > 0 && contexts.every((ctx) => ctx.state === 'running');
+	};
+}());
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
@@ -203,7 +264,43 @@ const engine = new Engine(GODOT_CONFIG);
 				}
 			},
 		}).then(() => {
-			setStatusMode('hidden');
+			// Show the home screen, then start its music. If the browser is
+			// still holding the audio context, the first tap only releases
+			// it, so the music begins here instead of on another screen.
+			let tries = 0;
+			function reveal() {
+				if (!window.__hibanaHasAudio() && tries < 30) {
+					tries += 1;
+					requestAnimationFrame(reveal);
+					return;
+				}
+				window.__hibanaResume().then(finish, finish);
+			}
+			function finish() {
+				setStatusMode('hidden');
+				if (!window.__hibanaAudioReady()) {
+					armCatcher();
+				}
+			}
+			function armCatcher() {
+				const catcher = document.createElement('div');
+				catcher.setAttribute('style', 'position:fixed;inset:0;z-index:40;background:transparent;touch-action:none;');
+				let opened = false;
+				function open(event) {
+					if (opened) {
+						return;
+					}
+					opened = true;
+					event.preventDefault();
+					event.stopPropagation();
+					window.__hibanaResume();
+					catcher.remove();
+				}
+				catcher.addEventListener('pointerdown', open);
+				catcher.addEventListener('touchstart', open, { passive: false });
+				document.body.appendChild(catcher);
+			}
+			requestAnimationFrame(reveal);
 		}, displayFailureNotice);
 	}
 }());
