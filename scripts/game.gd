@@ -182,6 +182,8 @@ var kanji_tex: Texture2D
 
 var sky_rect: ColorRect
 var sky_mat: ShaderMaterial
+var world_view: SubViewport
+var world_picture: TextureRect
 var far_ridges: Array[Sprite2D] = []
 var near_ridges: Array[Sprite2D] = []
 var mist: Sprite2D
@@ -248,6 +250,7 @@ func _ready() -> void:
 	if env_dir != "":
 		shot_dir = env_dir
 	_load_textures()
+	_build_world_view()
 	_build_sky()
 	_build_world()
 	_warm_stone_shader()
@@ -255,7 +258,7 @@ func _ready() -> void:
 	audio = AudioDirector.new()
 	add_child(audio)
 	_load_save()
-	# Draw at the phone's own pixels. A small buffer scaled up is what made the type soft.
+	# The picture is the small design buffer. Labels stay on this viewport, so type stays sharp.
 	if OS.has_feature("web"):
 		Engine.max_fps = 60
 	model = RunModel.new()
@@ -264,6 +267,7 @@ func _ready() -> void:
 
 
 func _process(dt: float) -> void:
+	_fit_world_view()
 	dt = minf(dt, 0.034)
 	time += dt
 	flip_lock = maxf(0.0, flip_lock - dt)
@@ -1576,10 +1580,45 @@ func _warm_stone_shader() -> void:
 	layer.move_child(mark, 0)
 
 
+func _build_world_view() -> void:
+	world_view = SubViewport.new()
+	world_view.name = "World"
+	world_view.disable_3d = true
+	world_view.transparent_bg = false
+	world_view.handle_input_locally = false
+	world_view.gui_disable_input = true
+	world_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	world_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR
+	add_child(world_view)
+	var layer := CanvasLayer.new()
+	layer.layer = -20
+	add_child(layer)
+	world_picture = TextureRect.new()
+	world_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	world_picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	world_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	world_picture.stretch_mode = TextureRect.STRETCH_SCALE
+	layer.add_child(world_picture)
+	_fit_world_view()
+	world_picture.texture = world_view.get_texture()
+
+
+func _fit_world_view() -> void:
+	if world_view == null:
+		return
+	var logical := get_viewport_rect().size
+	var pixels := Vector2i(maxi(2, ceili(logical.x)), maxi(2, ceili(logical.y)))
+	if world_view.size != pixels:
+		world_view.size = pixels
+	if world_picture != null:
+		world_picture.position = Vector2.ZERO
+		world_picture.size = logical
+
+
 func _build_sky() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = -10
-	add_child(layer)
+	world_view.add_child(layer)
 	sky_rect = ColorRect.new()
 	sky_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sky_rect.color = Color("07080E")
@@ -1629,25 +1668,25 @@ func _build_sky() -> void:
 func _build_world() -> void:
 	tiles_root = Node2D.new()
 	tiles_root.y_sort_enabled = true
-	add_child(tiles_root)
+	world_view.add_child(tiles_root)
 	for _i in 36:
 		pool.append(_make_tile())
 	arches_root = Node2D.new()
-	add_child(arches_root)
+	world_view.add_child(arches_root)
 	for _i in 3:
 		arches.append(_make_arch())
 	trail = _make_line(Color(1, 0.55, 0.22, 0.0), Color(1, 0.78, 0.45, 0.55), Color(1, 0.95, 0.85, 0.0))
-	add_child(trail)
+	world_view.add_child(trail)
 	trail_core = _make_line(Color(1, 1, 1, 0.0), Color(1, 0.97, 0.92, 0.0), Color(1, 1, 1, 0.95))
-	add_child(trail_core)
+	world_view.add_child(trail_core)
 	engrave_mul = CanvasItemMaterial.new()
 	engrave_mul.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
 	for _i in 4:
 		var groove := EngravePlate.new()
 		var inlay := EngravePlate.new()
 		groove.material = engrave_mul
-		add_child(groove)
-		add_child(inlay)
+		world_view.add_child(groove)
+		world_view.add_child(inlay)
 		engrave_grooves.append(groove)
 		engrave_inlays.append(inlay)
 	for _i in 4:
@@ -1658,7 +1697,7 @@ func _build_world() -> void:
 		var mat := CanvasItemMaterial.new()
 		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		ring.material = mat
-		add_child(ring)
+		world_view.add_child(ring)
 		wave_sprites.append(ring)
 	coach_ring = Sprite2D.new()
 	coach_ring.texture = ring_tex
@@ -1667,18 +1706,18 @@ func _build_world() -> void:
 	var coach_mat := CanvasItemMaterial.new()
 	coach_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	coach_ring.material = coach_mat
-	add_child(coach_ring)
+	world_view.add_child(coach_ring)
 	halo = Sprite2D.new()
 	halo.texture = glow_tex
 	halo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	var halo_mat := CanvasItemMaterial.new()
 	halo_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	halo.material = halo_mat
-	add_child(halo)
+	world_view.add_child(halo)
 	spark = Sprite2D.new()
 	spark.texture = spark_tex
 	spark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	add_child(spark)
+	world_view.add_child(spark)
 	for _i in 40:
 		var mote := Sprite2D.new()
 		mote.texture = mote_tex
@@ -1687,7 +1726,7 @@ func _build_world() -> void:
 		var mat := CanvasItemMaterial.new()
 		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		mote.material = mat
-		add_child(mote)
+		world_view.add_child(mote)
 		bit_sprites.append(mote)
 
 
