@@ -28,6 +28,8 @@ const SPARK_FULL: f32 = 2.6;
 const SPARK_REACH: f32 = 4.8;
 const AMBIENT: f32 = 0.12;
 const SKY_FLOOR: f32 = 0.32;
+/// The moon's radius, as a share of the screen's height.
+const MOON_RADIUS: f32 = 0.04;
 /// The lantern picture's size on screen, before the camera zoom.
 const LANTERN_SCALE: f32 = 0.5;
 /// How far the lantern's footprint hangs above its stone, before zoom.
@@ -411,7 +413,7 @@ impl Session {
             zoom_pad: [self.cam_zoom, self.time],
         };
         let sky = self.sky_light();
-        let drift = 0.16 + (self.time * 0.05).sin() * 0.008;
+        let moon_at = self.moon_center();
         frame.sky = Sky {
             resolution: [w, h],
             time: self.time,
@@ -420,8 +422,8 @@ impl Session {
             bottom: dim(act.bottom, sky),
             moon: dim(act.moon, 0.55 + 0.45 * sky),
             glow: dim(act.glow, sky),
-            moon_center: [drift, 0.10],
-            moon_radius: 0.028,
+            moon_center: [moon_at[0] / w, moon_at[1] / h],
+            moon_radius: MOON_RADIUS,
             grain: 0.008,
         };
         frame.act = (self.run.gate.rem_euclid(4)) as usize;
@@ -866,6 +868,12 @@ impl Session {
         scene.max(if self.light_z > 0.0 { lantern } else { 0.0 }).max(spark)
     }
 
+    /// Where the moon hangs, in screen pixels. It drifts a little.
+    fn moon_center(&self) -> [f32; 2] {
+        let drift = (self.time * 0.05).sin() * 0.006;
+        [self.view_w * (0.14 + drift), self.view_h * 0.10]
+    }
+
     /// How lit the sky and hills are, from `SKY_FLOOR` to 1.
     fn sky_light(&self) -> f32 {
         SKY_FLOOR + (1.0 - SKY_FLOOR) * self.env
@@ -963,6 +971,11 @@ impl Session {
 
     fn paint_backdrop(&mut self, frame: &mut Frame, act: &Act) {
         let sky = self.sky_light();
+        // The moon is a square picture, so it is round on any screen.
+        let moon_at = self.moon_center();
+        let side = 2.0 * MOON_RADIUS * self.view_h;
+        let moon_tint = dim(act.moon, 0.55 + 0.45 * sky);
+        self.sprite(&mut frame.back, TEX_PROPS, false, moon_at, [side, side], self.prop("moon"), moon_tint, 0.0, 0.0, 0.0);
         self.ridges(frame, false, dim(act.far, sky), self.view_h * 0.40, self.view_h - self.view_h * 0.52 - self.view_h * 0.10, 16.0);
         self.ridges(frame, true, dim(act.near, sky), self.view_h * 0.52, self.view_h - self.view_h * 0.52, 30.0);
         let mist_c = [act.mist[0] * sky, act.mist[1] * sky, act.mist[2] * sky, 0.16];

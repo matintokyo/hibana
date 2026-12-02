@@ -153,6 +153,7 @@ const PROPS: &[(&str, &[u8])] = &[
     ("ring", include_bytes!("../../assets/sprites/ring.png")),
     ("mote", include_bytes!("../../assets/sprites/mote.png")),
     ("kanji", include_bytes!("../../assets/sprites/kanji.png")),
+    ("moon", include_bytes!("../../assets/sprites/moon.png")),
 ];
 
 fn decode(bytes: &[u8]) -> Image {
