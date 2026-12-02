@@ -1,11 +1,6 @@
-.godot/
 rust/target/
 rust/dist/
-android/
-*.translation
-export/
 tools/preview/
-tools/__pycache__/
 __pycache__/
 *.pyc
 *.tmp

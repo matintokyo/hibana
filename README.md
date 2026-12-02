@@ -2,17 +2,17 @@
 
 A one-tap arcade game. A spark races along a chain of stones over a night sea. Tap to veer at each bend. Hop the bombs, and hold through the lines of light. Miss, and it goes out.
 
-The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one. Your best score is kept on this machine.
+The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one.
 
-The game is the Rust build in `rust/`. On iPhone, Safari draws it with WebGPU, which is Metal on that phone. Other browsers use WebGL2.
+The game is written in Rust and runs in the browser. On iPhone, Safari draws it with WebGPU, which is Metal on that phone. Other browsers use WebGPU where they have it and WebGL2 where they do not.
 
 ## Play
 
-The pages are already in `rust/site`. They need a local server. Opening `index.html` directly will not run.
+The built pages are in `rust/site`. They need a local server. Opening `index.html` directly will not run.
 
 From `rust/site`:
 
-```
+```bash
 python3 -m http.server 8741
 ```
 
@@ -20,50 +20,123 @@ Then open http://127.0.0.1:8741
 
 Tap, click, or Space works. The first tap also starts the sound.
 
-Rebuild the pages from the repository root:
+Two page options help when testing:
 
-```
-cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml
-wasm-bindgen --out-dir rust/site --target web --no-typescript rust/target/wasm32-unknown-unknown/release/hibana.wasm
-cp rust/index.html rust/site/index.html
-```
-
-That needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` command.
-
-## Earlier version
-
-The Godot 4.7 project in this folder is the earlier game. Open it with `godot --path .`, or press F5 in the Godot editor. Its browser export is in `web/`.
+| Address | Effect |
+| --- | --- |
+| `?bot=1` | A bot starts a run and plays it. |
+| `?gl=1` | Draws with WebGL2 even where WebGPU is available. |
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
-| Tap, click, or Space | Veer at a bend. Tap the stone before a bomb to hop it. Hold across a light line. On the title and the result screen, this starts the next run. |
-| Esc | Pause while you are running |
+| Tap, click, Space, Enter, Up, or W | Veer at a bend. Tap on the stone before a bomb to hop it. Press on a light line and hold. |
+| Release | Ends a hold. Release on the ring at the end of the line. |
+| Esc, or the II button | Pause and continue. Esc also leaves How to play and High Scores. |
 
-The first bend is marked **TAP** until you clear one. After that, the path itself is the tell: veer as you reach the corner stone.
+The run also pauses when the page is hidden. Tap or press Esc to continue.
 
-A bomb sits on a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. A light line runs along three stones: press on the first and hold until the last. A tone stays with that hold and gives way to the clear note at the end. Missing either one ends the run. The first bomb is marked **JUMP**, and the first line **HOLD**, once each.
+## How a run works
+
+The spark always moves forward and to one side at the same speed. A tap switches the side. The stones are diamonds, and leaving them ends the run.
+
+**Bends.** Tap when the spark is at the middle of the bend. Too early and it falls off. Too late and it misses the turn.
+
+**Bombs.** A bomb is a red seal on a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
+
+**Hold & Release.** A light line is cut into three straight stones: a chevron, a shaft, and a ring. Press on the chevron, hold through the shaft, and release on the ring. Letting go early, or passing the chevron without holding, ends the run.
+
+**Forks.** From the 20th stone, and every 32 stones after, the path splits into two branches that meet again. One branch carries a gem. Either branch is safe.
+
+Bombs and lines appear more often at each gate, up to a limit.
+
+The first bend is marked **TAP**, the first bomb **JUMP**, and the first line **HOLD** and **RELEASE**. Each mark stops once you have cleared one, and that is remembered.
+
+When a run ends, the result screen names the cause: Too soon, Too late, Off the edge, The bomb, or Hold & Release.
 
 ## Scoring
 
-- Every stone you cross is one point, times your multiplier. The run starts at ×1.
-- A veer through the middle of a bend is a **perfect**. Each perfect in a row raises the multiplier by one, and that number is shown under the score. Miss the center and it drops back to ×1.
-- Crystals on the stones are worth an extra point, times the multiplier, if your line is clean.
-- Every seventh bend is a lantern: a wider stone worth two extra points, times the multiplier.
+- Every stone you cross scores 1 times your multiplier. The run starts at ×1.
+- A veer through the middle of a bend is a **Perfect**. Each Perfect in a row adds 1 to the multiplier, which is shown under the score. A bend taken off center sets it back to ×1.
+- Every seventh bend is a **lantern**: a wider stone that scores 3 times the multiplier instead of 1.
+- A **gem** scores 50, and that 50 is not multiplied. There are seven colors, shown as sockets under the score. Collecting all seven scores 1000 more, then the set clears.
+- A gate makes the track faster. It does not add points.
 
-The number at the top is the one to beat. It turns gold when you pass your best.
+The score turns gold when you pass your best.
 
-Speed stays flat during a gate, then steps up when you pass through the next one. Each gate is a whole phrase and ends on a downbeat: 1 bar, then 2, 4, 6, 8, 12, and 16 bars. Later gates stay at 16. The stone color changes with the gate, and the gate number under the score is how far the run got. The run does not pause between gates. Each gate is an arch over a stone. The number on the arch is the gate you enter by passing through it.
+## Gates
+
+Speed stays flat within a gate and steps up when you pass through the next one, from 2.22 to 5.15 stones a second over the first seven gates. Each gate is an arch over a stone, and the number on the arch is the gate you enter by passing through it.
+
+The music is the track. Every stone plays the next sixteenth of a bar of drums and bass, so the tempo rises with the speed. A gate lasts a whole number of bars and ends on a downbeat: 1 bar, then 2, 4, 6, 8, 12, and 16. Later gates stay at 16. The colors change at every gate and repeat every four.
+
+## How to play
+
+The title screen's How to play shows six short cards, then three practice runs at a slow speed: a bend, a bomb, and a line. A practice run starts over until it is passed.
+
+## Saves
+
+The best score, the ten highest scores, and which marks you have cleared are kept in the browser's local storage under `hibana`. The native build keeps them in a `hibana.save` file in the folder it runs from.
+
+## Build
+
+The pages in `rust/site` are built from `rust/`. Run these from the repository root:
+
+```bash
+cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml
+```
+
+```bash
+wasm-bindgen --out-dir rust/site --target web --no-typescript rust/target/wasm32-unknown-unknown/release/hibana.wasm
+```
+
+```bash
+cp rust/index.html rust/site/index.html
+```
+
+That needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` command at the version in `rust/Cargo.lock`, which is 0.2.130:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+There is also a desktop build, which has no sound. Add `--bot` to let the bot play:
+
+```bash
+cargo run --release --manifest-path rust/Cargo.toml --bin hibana-native
+```
+
+Run the tests:
+
+```bash
+cargo test --manifest-path rust/Cargo.toml
+```
+
+## Code
+
+| File | What it does |
+| --- | --- |
+| `rust/src/sim.rs` | The rules: the track, its bends, forks and hazards, scoring, and the bot. It draws nothing. |
+| `rust/src/session.rs` | Screens, camera, effects, the HUD, How to play, and saves. |
+| `rust/src/app.rs` | The window, input, and the frame clock. |
+| `rust/src/audio.rs` | Drums, bass, and effects, made with Web Audio in the browser. |
+| `rust/src/gpu.rs`, `draw.rs`, `*.wgsl` | Drawing: the sky, the sprites, and the line marks. |
+| `rust/src/atlas.rs` | Packs the sprites and the type into textures while loading. |
+| `rust/src/marks.rs` | Builds the Hold & Release marks. |
 
 ## Art
 
 Sprites are generated, not drawn by hand:
 
-```
+```bash
 python3 tools/generate_art.py
 ```
 
-That needs [Pillow](https://python-pillow.org/). The PNGs in `assets/sprites/` are the ones the game loads.
+That needs [Pillow](https://python-pillow.org/). It writes the PNGs in `assets/sprites/`, which the game builds in, and the page icons in `rust/site/`. It also writes preview pictures to `tools/preview/`, which is not kept in the repository.
 
-The wordmark uses [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`.
+The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`.

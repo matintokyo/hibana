@@ -271,7 +271,7 @@ impl Session {
                 sp: 0.006 + r(7) * 0.012,
                 sc: 0.08 + r(9) * 0.14,
                 a: 0.12 + r(11) * 0.26,
-                ph: r(13) * 6.28,
+                ph: r(13) * std::f32::consts::TAU,
             });
         }
         session
