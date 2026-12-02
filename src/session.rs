@@ -114,6 +114,12 @@ pub struct Edges {
     pub escape: bool,
     pub bot: bool,
     pub hidden: bool,
+    /// How long before this frame the press came, in seconds.
+    pub down_ago: f32,
+    /// Show the timing readout (`?debug=1`).
+    pub debug: bool,
+    /// The audio output delay the browser reports, in milliseconds.
+    pub latency_ms: f32,
 }
 
 struct StoneDraw {
@@ -256,6 +262,10 @@ pub struct Session {
     holds: Vec<Hold>,
     /// Bonuses flying into the score. The score shown waits for them to land.
     flies: Vec<Fly>,
+    /// The timing readout: recent turns, in ms from the bend's center.
+    debug: bool,
+    latency_ms: f32,
+    turns_ms: Vec<f32>,
     /// The next stone whose beat is not yet scheduled.
     beat_next: i32,
 }
@@ -323,6 +333,9 @@ impl Session {
             holds: Vec::new(),
             flies: Vec::new(),
             beat_next: 0,
+            debug: false,
+            latency_ms: 0.0,
+            turns_ms: Vec::new(),
         };
         session.snap();
         let mut s = 1u32;
@@ -383,6 +396,20 @@ impl Session {
                 _ => {}
             }
         }
+        self.debug = input.debug;
+        self.latency_ms = input.latency_ms;
+        // A press counts at the moment it came, not at the start of the frame:
+        // move the spark up to that moment, then let the press act.
+        let mut left = dt;
+        let running = (self.phase == Phase::Play || self.drilling()) && !input.hidden;
+        if input.down && running && self.hit(input.pos).is_none() {
+            let before = (dt - input.down_ago).clamp(0.0, dt);
+            if before > 0.0 {
+                let events = self.run.step(before);
+                self.consume(events, &mut cues);
+                left = dt - before;
+            }
+        }
         if input.down {
             self.on_press(input, &mut cues);
         }
@@ -396,7 +423,7 @@ impl Session {
             if input.bot && self.phase == Phase::Play {
                 self.run.bot_tick(dt);
             }
-            let events = self.run.step(dt);
+            let events = self.run.step(left);
             self.consume(events, &mut cues);
             self.track_holds();
             self.trace(dt);
@@ -658,6 +685,14 @@ impl Session {
                     self.trauma = self.trauma.max(0.34);
                     let at = self.project(x, z);
                     self.floater("CLOSE", [at[0], at[1] - 28.0], ROSE, 22);
+                }
+                Event::Turn { dz } => {
+                    if self.run.speed > 0.0 {
+                        self.turns_ms.push(dz / self.run.speed * 1000.0);
+                        if self.turns_ms.len() > 8 {
+                            self.turns_ms.remove(0);
+                        }
+                    }
                 }
                 Event::Break { x, z } => {
                     // The multiplier is lost where the player is looking.
@@ -1545,6 +1580,15 @@ impl Session {
             self.text(&mut frame.hud, &meta, 16, w * 0.5, y + 150.0, [CREAM[0], CREAM[1], CREAM[2], 0.75], 1, 1.0);
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
             self.button(frame, HOME, "Home", x, by + 66.0, bw, 52.0, false);
+        }
+        if self.debug {
+            // Turns at bends, in ms from the center (negative is early).
+            let list: Vec<String> = self.turns_ms.iter().map(|ms| format!("{ms:+.0}")).collect();
+            let avg = if self.turns_ms.is_empty() { 0.0 } else { self.turns_ms.iter().sum::<f32>() / self.turns_ms.len() as f32 };
+            let line = format!("turns {}  avg {:+.0} ms", list.join(" "), avg);
+            self.text(&mut frame.hud, &line, 16, w * 0.5, h - bottom - 46.0, CREAM, 1, 1.0);
+            let audio = format!("audio delay {:.0} ms", self.latency_ms);
+            self.text(&mut frame.hud, &audio, 16, w * 0.5, h - bottom - 24.0, CREAM, 1, 1.0);
         }
         if self.flash_a > 0.01 {
             self.sprite(&mut frame.hud, TEX_PROPS, false, [w * 0.5, h * 0.5], [w + 4.0, h + 4.0], self.prop("white"), [1.0, 0.96, 0.92, self.flash_a], 0.0, 0.0, 0.0);

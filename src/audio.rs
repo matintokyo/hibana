@@ -133,6 +133,15 @@ impl Audio {
         }
     }
 
+    /// The audio output delay the browser reports, in milliseconds.
+    pub fn latency_ms(&self) -> f32 {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(web) = &self.inner {
+            return (web.output_latency() * 1000.0) as f32;
+        }
+        0.0
+    }
+
     pub fn cues(&mut self, cues: &[Cue]) {
         for cue in cues {
             if matches!(cue, Cue::Pause) {

@@ -39,6 +39,8 @@ struct App {
     gpu_rx: Option<std::sync::mpsc::Receiver<Result<Gpu, String>>>,
     last: Option<Instant>,
     edges: Edges,
+    /// When the frame's first press came in.
+    down_at: Option<Instant>,
     pointer: [f32; 2],
     frames: u32,
     window_max: f32,
@@ -57,7 +59,8 @@ impl App {
             frame: Frame::new(),
             gpu_rx: None,
             last: None,
-            edges: Edges { down: false, up: false, pos: [0.0, 0.0], escape: false, bot: wants_bot(), hidden: false },
+            edges: Edges { down: false, up: false, pos: [0.0, 0.0], escape: false, bot: wants_bot(), hidden: false, down_ago: 0.0, debug: wants("debug=1"), latency_ms: 0.0 },
+            down_at: None,
             pointer: [0.0, 0.0],
             frames: 0,
             window_max: 0.0,
@@ -112,6 +115,8 @@ impl App {
         self.edges.bot = self.bot;
         self.edges.hidden = page_hidden();
         self.edges.pos = self.pointer;
+        self.edges.down_ago = self.down_at.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0);
+        self.edges.latency_ms = self.audio.latency_ms();
         let (w, h) = self.logical();
         let (top, bottom) = safe_insets();
         if let Some(session) = &mut self.session {
@@ -146,6 +151,7 @@ impl App {
             gpu.render(&self.frame);
         }
         self.edges.down = false;
+        self.down_at = None;
         self.edges.up = false;
         self.edges.escape = false;
     }
@@ -226,6 +232,7 @@ impl ApplicationHandler for App {
                 self.audio.unlock();
                 if state == ElementState::Pressed {
                     self.edges.down = true;
+                    self.down_at.get_or_insert(Instant::now());
                 } else {
                     self.edges.up = true;
                 }
@@ -238,7 +245,10 @@ impl ApplicationHandler for App {
                 self.pointer(touch.location.x, touch.location.y);
                 self.audio.unlock();
                 match touch.phase {
-                    TouchPhase::Started => self.edges.down = true,
+                    TouchPhase::Started => {
+                        self.edges.down = true;
+                        self.down_at.get_or_insert(Instant::now());
+                    }
                     TouchPhase::Ended | TouchPhase::Cancelled => self.edges.up = true,
                     TouchPhase::Moved => {}
                 }
@@ -261,6 +271,7 @@ impl ApplicationHandler for App {
                     self.audio.unlock();
                     if state == ElementState::Pressed {
                         self.edges.down = true;
+                        self.down_at.get_or_insert(Instant::now());
                     } else {
                         self.edges.up = true;
                     }
@@ -277,6 +288,21 @@ impl ApplicationHandler for App {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+}
+
+/// Whether the page's address asks for something, like `debug=1`.
+fn wants(flag: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .map(|s| s.contains(flag))
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::args().any(|a| a == format!("--{}", flag.trim_end_matches("=1")))
     }
 }
 
