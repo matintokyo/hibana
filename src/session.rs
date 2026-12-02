@@ -29,6 +29,11 @@ const SPARK_REACH: f32 = 4.8;
 /// How bright the spark's own light is in full darkness. Near a lantern it is 1.
 const SPARK_DARK: f32 = 0.46;
 const AMBIENT: f32 = 0.17;
+/// How far ahead of its true place the spark is drawn, in seconds of travel.
+/// A tap reaches the game a little after the player sees the spark, so the
+/// spark is shown that much ahead: aiming at a bend's center by eye then
+/// lands the turn on the center. Judging is unchanged.
+const SPARK_LEAD: f32 = 0.05;
 /// Seconds a banked bonus takes to fly from its lantern into the score.
 const FLY_TIME: f32 = 0.6;
 const SKY_FLOOR: f32 = 0.38;
@@ -254,6 +259,9 @@ pub struct Session {
     holds: Vec<Hold>,
     /// Bonuses flying into the score. The score shown waits for them to land.
     flies: Vec<Fly>,
+    /// The direction the spark is drawn ahead along, eased toward its heading
+    /// so a turn swings the lead round instead of snapping it.
+    lead_dir: [f32; 2],
 }
 
 impl Session {
@@ -318,6 +326,7 @@ impl Session {
             env: 1.0,
             holds: Vec::new(),
             flies: Vec::new(),
+            lead_dir: [1.0, 1.0],
         };
         session.snap();
         let mut s = 1u32;
@@ -395,6 +404,9 @@ impl Session {
             self.consume(events, &mut cues);
             self.track_holds();
             self.trace(dt);
+            let k = 1.0 - (-28.0 * dt).exp();
+            self.lead_dir[0] += (self.run.lat - self.lead_dir[0]) * k;
+            self.lead_dir[1] += (1.0 - self.lead_dir[1]) * k;
             if self.drilling() {
                 self.advance_drill(dt, &mut cues);
             }
@@ -835,6 +847,15 @@ impl Session {
         } else {
             self.trail_a = (self.trail_a - dt * 1.6).max(0.0);
         }
+    }
+
+    /// Where the spark is drawn on the track: a little ahead of its true place.
+    fn spark_shown(&self) -> [f32; 2] {
+        if !self.run.alive || !(matches!(self.phase, Phase::Play | Phase::Paused) || self.drilling()) {
+            return [self.run.px, self.run.pz];
+        }
+        let ahead = self.run.speed * SPARK_LEAD;
+        [self.run.px + self.lead_dir[0] * ahead, self.run.pz + self.lead_dir[1] * ahead]
     }
 
     fn trace(&mut self, dt: f32) {
@@ -1297,6 +1318,9 @@ impl Session {
         let mut pts: Vec<[f32; 2]> = self.trail.iter().map(|p| self.project(p[0], p[1])).collect();
         if self.phase != Phase::Dying {
             pts.push(self.project(self.run.px, self.run.pz));
+            // Reach on to where the spark is drawn, so the trail meets it.
+            let shown = self.spark_shown();
+            pts.push(self.project(shown[0], shown[1]));
         }
         let width = 16.0 * self.cam_zoom;
         let core = 3.4 * self.cam_zoom;
@@ -1325,7 +1349,8 @@ impl Session {
         } else {
             let bob = (self.time * 5.0).sin() * 3.0 * self.cam_zoom;
             let lift = self.run.hop_lift() * 52.0 * self.cam_zoom;
-            let p = self.project(self.run.px, self.run.pz);
+            let shown = self.spark_shown();
+            let p = self.project(shown[0], shown[1]);
             [p[0], p[1] - 14.0 * self.cam_zoom + bob - lift]
         };
         let fade = if self.phase == Phase::Dying {
