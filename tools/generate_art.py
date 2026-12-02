@@ -338,7 +338,7 @@ def make_bomb() -> tuple[Image.Image, Image.Image]:
     return cuts_img.resize(size, Image.Resampling.LANCZOS), glow_img.resize(size, Image.Resampling.LANCZOS)
 
 
-def make_lantern(lit: bool, cap: str = "slate") -> Image.Image:
+def make_lantern(lit: bool, cap: str = "glass") -> Image.Image:
     """A modern lantern: four white boards around an open frame, a slate cap,
     a thin wooden base, and a warm light inside.
 
