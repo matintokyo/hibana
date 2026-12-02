@@ -4,7 +4,7 @@
     python3 tools/generate_art.py
 
 Writes the sprites the Rust build embeds (assets/sprites) and the page
-icons (rust/site). The stone and arch are baked once per act palette.
+icons (repository root). The stone and arch are baked once per act palette.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 SPRITE = ROOT / "assets" / "sprites"
 PREVIEW = ROOT / "tools" / "preview"
-SITE = ROOT / "rust" / "site"
+SITE = ROOT
 
 PIX_X = 64
 PIX_Z = 40
@@ -228,49 +228,326 @@ def make_gem() -> Image.Image:
     return img.filter(ImageFilter.GaussianBlur(radius=0.3))
 
 
-def make_bomb() -> Image.Image:
-    """A red lacquer seal set into the stone, with a hot core and a short fuse."""
-    w = h = 192
-    cx, cy = w / 2.0, h / 2.0 + 6.0
-    shell = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    _radial(shell, w, h, cx, cy, 58, (0.45, 0.05, 0.04, 1.0), power=1.05, add=False)
-    _radial(shell, w, h, cx, cy + 2, 40, (0.78, 0.08, 0.05, 1.0), power=1.2, add=False)
-    _radial(shell, w, h, cx, cy + 4, 22, (1.0, 0.28, 0.08, 1.0), power=1.15, add=False)
-    _radial(shell, w, h, cx - 2, cy, 9, (1.0, 0.72, 0.38, 1.0), power=1.05, add=False)
-    _radial(shell, w, h, cx - 16, cy - 16, 10, (1.0, 0.55, 0.40, 0.45), power=1.4)
-    img = _to_image(shell, w, h)
-    rim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(rim)
-    d.ellipse((cx - 52, cy - 50, cx + 52, cy + 54), outline=(255, 90, 54, 230), width=4)
-    d.ellipse((cx - 44, cy - 42, cx + 44, cy + 46), outline=(120, 18, 12, 180), width=2)
-    fuse = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fuse)
-    fd.line([(cx, cy - 50), (cx + 6, cy - 66), (cx + 16, cy - 76)], fill=(255, 120, 64, 240), width=3)
-    spark = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    _radial(spark, w, h, cx + 18, cy - 78, 14, (1.0, 0.35, 0.08, 0.95), power=1.2)
-    _radial(spark, w, h, cx + 18, cy - 78, 5, (1.0, 0.92, 0.7, 1.0), power=1.0)
-    img = Image.alpha_composite(img, rim)
-    img = Image.alpha_composite(img, fuse)
-    img = Image.alpha_composite(img, _to_image(spark, w, h))
-    return img.filter(ImageFilter.GaussianBlur(radius=0.35))
+def tile_uv():
+    """The stone tile's own coordinates: u and v from -1 to 1, and its diamond
+    distance d (|u| + |v|), so overlays line up with the stone exactly."""
+    import numpy as np
+
+    yy, xx = np.mgrid[0:TILE_H, 0:TILE_W].astype(np.float32)
+    u = (xx + 0.5) / TILE_W * 2 - 1
+    v = (yy + 0.5) / TILE_H * 2 - 1
+    return u, v, np.abs(u) + np.abs(v)
 
 
-def make_bomb_cleared() -> Image.Image:
-    """The same seal, lit green, for a hop that has already been cleared."""
-    bomb = make_bomb()
-    px = bomb.load()
-    w, h = bomb.size
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = px[x, y]
-            light = max(r, g, b) / 255.0
-            px[x, y] = (
-                int(0.22 * light * 255),
-                int(0.95 * light * 255),
-                int(0.40 * light * 255),
-                a,
-            )
-    return bomb
+def rgba(rgb, alpha) -> Image.Image:
+    import numpy as np
+
+    data = np.dstack([np.clip(rgb, 0, 1), np.clip(alpha, 0, 1)])
+    return Image.fromarray((data * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
+def make_stone_rim() -> Image.Image:
+    """The stone's bright edge band as a white mask, the same band the stone
+    tile draws, so the game can make a stone's edge glow in any color."""
+    import numpy as np
+
+    _, _, d = tile_uv()
+
+    def sm(e0, e1, x):
+        t = np.clip((x - e0) / (e1 - e0), 0, 1)
+        return t * t * (3 - 2 * t)
+
+    rim = sm(0.74, 0.90, d) * (1.0 - sm(0.945, 0.995, d))
+    white = np.ones(d.shape + (3,), np.float32)
+    return rgba(white, rim)
+
+
+def make_tether_face() -> Image.Image:
+    """The face of a Tether stone, laid inside the stone's edge: dark smoked
+    glass with a fine engraved grid that follows the stone's sides."""
+    import numpy as np
+
+    u, v, d = tile_uv()
+    inside = np.clip((0.73 - d) / 0.03, 0, 1)
+    a = (u + v) * 7.0
+    b = (u - v) * 7.0
+    grid = np.maximum(np.exp(-((a - np.round(a)) / 0.035) ** 2), np.exp(-((b - np.round(b)) / 0.035) ** 2))
+    top = np.clip(0.5 - v * 0.5, 0, 1)
+    base = 0.06 + 0.06 * top
+    value = base + 0.10 * grid * (0.5 + 0.5 * top)
+    rgb = np.dstack([value * 0.86, value * 0.95, value * 1.12])
+    return rgba(rgb, inside * 0.92)
+
+
+def make_bomb() -> tuple[Image.Image, Image.Image]:
+    """A Rift: a plate of dark glass set inside a stone's edge, filled by a
+    mine's face: a trigger light in a seam, inside a ring of angled warning
+    stripes, with a fine glowing line along the plate's edge.
+
+    Two pictures in the stone's plane: the cuts, dark with lit edges, and the
+    magma's light, white with its strength in alpha, which the game adds in
+    its own color (red while armed, green once hopped). Authored top-down on
+    a square, then squashed to the stone tile's size.
+    """
+    import numpy as np
+
+    S = 1024
+    c = S / 2
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    r = np.sqrt((xx - c) ** 2 + (yy - c) ** 2) / c
+    diamond = (np.abs(xx - c) + np.abs(yy - c)) / c
+    ang = np.arctan2(yy - c, xx - c)
+
+    def blur(a: np.ndarray, radius: float) -> np.ndarray:
+        img = Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
+        return np.asarray(img.filter(ImageFilter.GaussianBlur(radius)), np.float32) / 255
+
+    def ramp(x: np.ndarray, a: float, b: float) -> np.ndarray:
+        return np.clip((x - a) / (b - a), 0, 1)
+
+    # The stone's face inside its edge reaches about half the square's width.
+    band = ramp(r, 0.335, 0.350) * ramp(0.500 - r, 0.0, 0.015)
+    stripes = band * ramp(np.cos(ang * 16 + (r - 0.42) * 30), 0.2, 0.45)
+    seam = ramp(r, 0.205, 0.220) * ramp(0.270 - r, 0.0, 0.015)
+    trigger = ramp(0.210 - r, 0.0, 0.02)
+    # The plate sits inside the stone's edge band, with a bevel.
+    plate = ramp(0.73 - diamond, 0.0, 0.035)
+
+    # Relief: the stripes and seam are cut in; the trigger is a raised cap.
+    height = plate * 1.0 + trigger * 0.8 - seam * 0.6 - stripes * 0.35
+    hy, hx = np.gradient(blur(np.clip(height / 2 + 0.5, 0, 1), 1.2) * 2 * 90.0)
+    lx, ly, lz = -0.55, -0.62, 0.56
+    lit = (-hx * lx - hy * ly + lz) / np.sqrt(hx * hx + hy * hy + 1.0) / lz
+    lit = np.clip(lit, 0.2, 1.9)
+    sheen = np.exp(-(((xx - c) / c + (yy - c) / c + 0.45) / 0.30) ** 2) * 0.10
+    glass = (0.13 + 0.05 * (1 - r) + sheen) * lit
+    value = glass * (1 - trigger) + 0.26 * trigger * lit
+    value = value * (1.0 - 0.7 * seam) * (1.0 - 0.5 * stripes)
+    alpha = plate * 0.97
+    rgb = np.dstack([value * 0.94, value * 0.96, value * 1.04])
+    cuts_img = rgba(rgb, alpha)
+
+    light = np.exp(-(r / 0.09) ** 2)
+    glow = seam * 1.0 + stripes * 0.85 + light * 1.0 + blur(light, 26) * 0.6
+    glow += blur(stripes, 10) * 0.35
+    glow += np.exp(-((diamond - 0.685) / 0.004) ** 2) * 0.35
+    glow *= plate
+    white = np.ones((S, S, 3), np.float32)
+    glow_img = rgba(white, glow)
+    size = (TILE_W, TILE_H)
+    return cuts_img.resize(size, Image.Resampling.LANCZOS), glow_img.resize(size, Image.Resampling.LANCZOS)
+
+
+def make_lantern(lit: bool, cap: str = "glass") -> Image.Image:
+    """A modern lantern: four white boards around an open frame, a slate cap,
+    a thin wooden base, and a warm light inside.
+
+    Drawn in the game's own view of the ground (64 px across, 40 px deep and
+    50 px up per stone unit), corner first like the stones, at 4x.
+    The footprint's center is the middle of the picture's width, at FOOT_Y.
+    """
+    k = 4
+    w, h = 72 * k, 128 * k
+    cx, foot = w / 2, h - 22 * k
+    a = 0.46  # half the footprint's diagonal, in stone units
+
+    def P(x, z, y):
+        return (cx + x * 64 * k, foot - z * 40 * k - y * 50 * k)
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    L, F, R, B = (-a, 0.0), (0.0, -a), (a, 0.0), (0.0, a)
+
+    def lerp2(p, q, t):
+        return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+    def quad(p, q, y0, y1, col, inset=0.0):
+        p = (p[0] * (1 - inset), p[1] * (1 - inset))
+        q = (q[0] * (1 - inset), q[1] * (1 - inset))
+        d.polygon([P(*p, y0), P(*q, y0), P(*q, y1), P(*p, y1)], fill=col)
+
+    def slab(scale, y0, y1, top, left, right):
+        l, f, r, b = [(x * scale, z * scale) for x, z in (L, F, R, B)]
+        quad(l, f, y0, y1, left)
+        quad(f, r, y0, y1, right)
+        d.polygon([P(*l, y1), P(*f, y1), P(*r, y1), P(*b, y1)], fill=top)
+
+    base0, base1, top0, cap1 = 0.0, 0.10, 1.62, 1.76
+    warm = lit
+    inner = (255, 222, 160, 255) if warm else (122, 132, 150, 255)
+    inner_hi = (255, 240, 204, 255) if warm else (140, 150, 168, 255)
+    board_l = (226, 224, 220, 255) if warm else (150, 158, 172, 255)
+    board_r = (246, 244, 238, 255) if warm else (176, 184, 198, 255)
+    edge = (255, 214, 140, 255) if warm else (112, 122, 140, 255)
+    slots = ((0.0, 0.32), (0.68, 1.0))
+
+    # The far boards, seen from inside through the open slots.
+    for p, q in ((L, B), (B, R)):
+        for t0, t1 in ((0.0, 0.44), (0.56, 1.0)):
+            quad(lerp2(p, q, t0), lerp2(p, q, t1), base1, top0, inner)
+            quad(lerp2(p, q, t0), lerp2(p, q, t1), base1, base1 + 0.55, inner_hi)
+    # The base, with a pool of light on it.
+    slab(1.04, base0, base1, (170, 146, 116, 255) if warm else (104, 98, 96, 255),
+         (128, 104, 80, 255) if warm else (78, 74, 76, 255), (150, 124, 96, 255) if warm else (90, 86, 88, 255))
+    if warm:
+        pool = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        pp = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
+        bx, by = P(0.0, 0.0, base1)
+        _radial(pp, w, h, bx, by, 30 * k, (1.0, 0.93, 0.74, 0.95), power=1.6)
+        pool = _to_image(pp, w, h)
+        img.alpha_composite(pool)
+        d = ImageDraw.Draw(img)
+    if warm:
+        # The light inside, between the boards.
+        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.polygon([P(*L, base1), P(*F, base1), P(*R, base1), P(*R, top0), P(*B, top0), P(*L, top0)], fill=(255, 214, 150, 110))
+        img.alpha_composite(glow)
+        d = ImageDraw.Draw(img)
+    # The near boards, their inner edges lit.
+    for p, q, col in ((L, F, board_l), (F, R, board_r)):
+        for t0, t1 in slots:
+            quad(lerp2(p, q, t0), lerp2(p, q, t1), base1, top0, col)
+        for t in (0.32, 0.68):
+            e = lerp2(p, q, t)
+            quad(e, (e[0] * 0.86, e[1] * 0.86), base1, top0, edge)
+    # The cap, a small box on it, and a handle. The cap is slate, silver,
+    # or frosted glass, which the light inside shines through once lit.
+    if cap == "silver":
+        caps = ((206, 210, 218, 255), (138, 142, 152, 255), (168, 172, 182, 255))
+        box = ((228, 230, 236, 255), (150, 154, 164, 255), (182, 186, 196, 255))
+    elif cap == "glass":
+        if warm:
+            caps = ((255, 238, 204, 235), (236, 196, 138, 225), (248, 216, 164, 225))
+            box = ((255, 246, 224, 235), (240, 206, 150, 225), (250, 224, 178, 225))
+        else:
+            caps = ((214, 226, 238, 215), (150, 166, 186, 200), (176, 192, 210, 200))
+            box = ((226, 236, 246, 215), (160, 176, 196, 200), (186, 200, 218, 200))
+    else:
+        caps = ((92, 96, 104, 255), (52, 54, 60, 255), (66, 68, 76, 255))
+        box = ((64, 66, 74, 255), (34, 36, 40, 255), (44, 46, 52, 255))
+    slab(1.08, top0, cap1, *caps)
+    slab(0.52, cap1, cap1 + 0.08, *box)
+    if cap == "silver":
+        # A bright line where the cap's top meets its front faces.
+        d.line([P(-0.46 * 1.08, 0.0, cap1), P(0.0, -0.46 * 1.08, cap1), P(0.46 * 1.08, 0.0, cap1)], fill=(246, 248, 252, 255), width=int(1.4 * k))
+    # The handle lies flat along the cap's near left edge.
+    h0 = lerp2(L, F, 0.22)
+    h1 = lerp2(L, F, 0.78)
+    d.line([P(h0[0] * 0.86, h0[1] * 0.86, cap1 + 0.02), P(h1[0] * 0.86, h1[1] * 0.86, cap1 + 0.02)], fill=(214, 216, 220, 255), width=int(2.4 * k))
+    return img.resize((w // k, h // k), Image.Resampling.LANCZOS)
+
+
+def make_moon() -> Image.Image:
+    """A full moon of rock: bright-rimmed craters, rays from a young crater,
+    and ridged mountain ranges with relief lit from the upper left, their
+    shadows a soft blue. The far side fades into the sky and the rim is
+    soft. Square, so it is round on any screen."""
+    import numpy as np
+
+    n = 1024
+    rng = np.random.default_rng(29)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    u = (xx - n / 2 + 0.5) / (n / 2 - 4)
+    v = (yy - n / 2 + 0.5) / (n / 2 - 4)
+    r = np.sqrt(u * u + v * v)
+
+    def noise(cells: int, seed: int, X=None, Y=None) -> np.ndarray:
+        X = xx / n if X is None else X
+        Y = yy / n if Y is None else Y
+        g = np.random.default_rng(seed).random((cells + 3, cells + 3)).astype(np.float32)
+        fx, fy = np.clip(X, 0, 0.999) * cells, np.clip(Y, 0, 0.999) * cells
+        ix, iy = fx.astype(int), fy.astype(int)
+        tx, ty = fx - ix, fy - iy
+        tx = tx * tx * tx * (tx * (tx * 6 - 15) + 10)
+        ty = ty * ty * ty * (ty * (ty * 6 - 15) + 10)
+        top = g[iy, ix] * (1 - tx) + g[iy, ix + 1] * tx
+        bottom = g[iy + 1, ix] * (1 - tx) + g[iy + 1, ix + 1] * tx
+        return top * (1 - ty) + bottom * ty
+
+    def fbm(base: int, seed: int, octaves: int, X=None, Y=None, ridged=False) -> np.ndarray:
+        out = np.zeros((n, n), np.float32)
+        amp, total = 1.0, 0.0
+        for o in range(octaves):
+            layer = noise(base * 2 ** o, seed + o, X, Y)
+            if ridged:
+                layer = 1.0 - np.abs(layer * 2 - 1)
+                layer = layer * layer
+            out += amp * layer
+            total += amp
+            amp *= 0.55
+        return out / total
+
+    def blur(a: np.ndarray, radius: float) -> np.ndarray:
+        img = Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
+        return np.asarray(img.filter(ImageFilter.GaussianBlur(radius)), np.float32) / 255
+
+    speckle = blur(rng.random((n, n)).astype(np.float32), 1.2)
+    albedo = 0.80 + 0.10 * (fbm(24, 3, 4) - 0.5) + 0.10 * (speckle - 0.5)
+
+    # Mountain ranges where the old seas were, with ridges that wander.
+    ranges = blur(np.clip((fbm(3, 11, 6) - 0.47) / 0.12, 0, 1), 16)
+    wx = xx / n + 0.06 * (fbm(4, 41, 3) - 0.5)
+    wy = yy / n + 0.06 * (fbm(4, 43, 3) - 0.5)
+    height = ranges * (0.35 + fbm(10, 51, 5, wx, wy, ridged=True)) * 1.6
+    albedo *= 1.0 - 0.10 * ranges
+
+    # Craters: a bowl with a raised rim, and a bright ring.
+    for _ in range(420):
+        cx, cy = rng.uniform(-1, 1, 2)
+        if cx * cx + cy * cy > 1.0:
+            continue
+        rad = min(0.012 / rng.uniform(0.08, 1.0) ** 0.9, 0.09)
+        px, py = int((cx + 1) * n / 2), int((cy + 1) * n / 2)
+        reach = int(rad * n / 2 * 1.6) + 2
+        y0, y1 = max(py - reach, 0), min(py + reach, n)
+        x0, x1 = max(px - reach, 0), min(px + reach, n)
+        du = u[y0:y1, x0:x1] - cx
+        dv = v[y0:y1, x0:x1] - cy
+        d = np.sqrt(du * du + dv * dv) / rad
+        bowl = np.clip(1.0 - d * d, 0, 1)
+        rim = np.exp(-((d - 1.0) / 0.16) ** 2)
+        height[y0:y1, x0:x1] += rad * 9.0 * (0.45 * rim - bowl)
+        albedo[y0:y1, x0:x1] *= 1.0 - 0.08 * bowl
+        albedo[y0:y1, x0:x1] += 0.08 * rim
+
+    # A young crater with bright rays, low on the face.
+    du, dv = u - 0.18, v - 0.56
+    dist = np.sqrt(du * du + dv * dv)
+    ang = np.arctan2(dv, du)
+    rays = np.zeros((n, n), np.float32)
+    for a in rng.uniform(-np.pi, np.pi, 24):
+        width = rng.uniform(0.015, 0.045)
+        length = rng.uniform(0.4, 1.1)
+        delta = np.angle(np.exp(1j * (ang - a)))
+        rays += np.exp(-(delta / width) ** 2) * np.clip(1 - dist / length, 0, 1)
+    albedo += 0.08 * np.clip(rays, 0, 1) * (dist > 0.03)
+    albedo += 0.18 * np.exp(-(dist / 0.022) ** 2)
+
+    # Relief, lit from the upper left. Shadows lean blue, not black.
+    hy, hx = np.gradient(height * n * 0.02)
+    light = np.array([-0.55, -0.62, 0.56], np.float32)
+    light /= np.linalg.norm(light)
+    norm = np.sqrt(hx * hx + hy * hy + 1.0)
+    lit = (-hx * light[0] - hy * light[1] + light[2]) / norm / light[2]
+    lit = np.clip(lit, 0.25, 1.6)
+    land = np.array([0.96, 0.97, 1.0], np.float32)
+    shadow = np.array([0.70, 0.78, 0.94], np.float32)
+    dark = np.clip(1.0 - lit, 0, 1)[..., None]
+    color = land * (1 - dark) + shadow * dark
+    limb = np.sqrt(np.clip(1.0 - r * r, 0, 1))
+    shade = albedo * (0.84 + 0.16 * limb ** 0.6) * (0.55 + 0.45 * lit)
+
+    # The far side fades softly into the sky.
+    side = u * -0.6 + v * -0.8
+    phase = np.clip((side + 0.80) / 1.10, 0, 1)
+    phase = phase * phase * (3 - 2 * phase)
+    rgb = np.clip(shade[..., None] * color * 1.22 * (0.35 + 0.65 * phase[..., None]), 0, 1)
+    edge = np.clip((1.0 - r) / 0.07, 0, 1)
+    alpha = edge * edge * (3 - 2 * edge) * (0.10 + 0.90 * phase)
+    img = np.dstack([rgb, alpha[..., None]])
+    out = Image.fromarray((img * 255 + 0.5).astype(np.uint8), "RGBA")
+    return out.resize((320, 320), Image.Resampling.LANCZOS)
 
 
 def make_mote() -> Image.Image:
@@ -773,7 +1050,7 @@ def make_arch(lo, hi, edge) -> Image.Image:
 
 
 def save_site_icons(icon: Image.Image) -> None:
-    """The page icons in rust/site. Browsers and iOS round them, so they are flat."""
+    """The page icons, at the repository root. Browsers and iOS round them, so they are flat."""
     SITE.mkdir(parents=True, exist_ok=True)
     flat = Image.new("RGB", icon.size, (6, 7, 14))
     flat.paste(icon, mask=icon.getchannel("A"))
@@ -792,8 +1069,14 @@ def main() -> None:
     save(make_glow(), "glow.png")
     gem = make_gem()
     save(gem, "gem.png")
-    save(make_bomb(), "bomb.png")
-    save(make_bomb_cleared(), "bomb_clear.png")
+    bomb_rock, bomb_glow = make_bomb()
+    save(bomb_rock, "bomb_rock.png")
+    save(bomb_glow, "bomb_glow.png")
+    save(make_stone_rim(), "stone_rim.png")
+    save(make_tether_face(), "tether_face.png")
+    save(make_moon(), "moon.png")
+    save(make_lantern(False), "lantern_off.png")
+    save(make_lantern(True), "lantern_on.png")
     save(make_mote(), "mote.png")
     ring = make_ring()
     save(ring, "ring.png")

@@ -50,12 +50,12 @@ pub fn load() -> Art {
     let props = shelf.finish();
 
     let bold = fontdue::Font::from_bytes(
-        include_bytes!("../../assets/fonts/Inter-Bold.ttf") as &[u8],
+        include_bytes!("../assets/fonts/Inter-Bold.ttf") as &[u8],
         fontdue::FontSettings::default(),
     )
     .expect("bold font");
     let med = fontdue::Font::from_bytes(
-        include_bytes!("../../assets/fonts/Inter-Medium.ttf") as &[u8],
+        include_bytes!("../assets/fonts/Inter-Medium.ttf") as &[u8],
         fontdue::FontSettings::default(),
     )
     .expect("medium font");
@@ -123,35 +123,40 @@ pub fn load() -> Art {
         glyphs,
         line_height,
         tiles: [
-            decode(include_bytes!("../../assets/sprites/tile_night.png")),
-            decode(include_bytes!("../../assets/sprites/tile_tide.png")),
-            decode(include_bytes!("../../assets/sprites/tile_storm.png")),
-            decode(include_bytes!("../../assets/sprites/tile_ember.png")),
+            decode(include_bytes!("../assets/sprites/tile_night.png")),
+            decode(include_bytes!("../assets/sprites/tile_tide.png")),
+            decode(include_bytes!("../assets/sprites/tile_storm.png")),
+            decode(include_bytes!("../assets/sprites/tile_ember.png")),
         ],
         arches: [
-            decode(include_bytes!("../../assets/sprites/arch_night.png")),
-            decode(include_bytes!("../../assets/sprites/arch_tide.png")),
-            decode(include_bytes!("../../assets/sprites/arch_storm.png")),
-            decode(include_bytes!("../../assets/sprites/arch_ember.png")),
+            decode(include_bytes!("../assets/sprites/arch_night.png")),
+            decode(include_bytes!("../assets/sprites/arch_tide.png")),
+            decode(include_bytes!("../assets/sprites/arch_storm.png")),
+            decode(include_bytes!("../assets/sprites/arch_ember.png")),
         ],
-        ridge_far: decode(include_bytes!("../../assets/sprites/ridge_far.png")),
-        ridge_near: decode(include_bytes!("../../assets/sprites/ridge_near.png")),
-        mist: decode(include_bytes!("../../assets/sprites/mist.png")),
+        ridge_far: decode(include_bytes!("../assets/sprites/ridge_far.png")),
+        ridge_near: decode(include_bytes!("../assets/sprites/ridge_near.png")),
+        mist: decode(include_bytes!("../assets/sprites/mist.png")),
     }
 }
 
 const CHARSET: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,'\"!?-:;/&+×·%()[]—–…";
 
 const PROPS: &[(&str, &[u8])] = &[
-    ("spark", include_bytes!("../../assets/sprites/spark.png")),
-    ("glow", include_bytes!("../../assets/sprites/glow.png")),
-    ("gem", include_bytes!("../../assets/sprites/gem.png")),
-    ("bomb", include_bytes!("../../assets/sprites/bomb.png")),
-    ("bomb_clear", include_bytes!("../../assets/sprites/bomb_clear.png")),
-    ("shadow", include_bytes!("../../assets/sprites/shadow.png")),
-    ("ring", include_bytes!("../../assets/sprites/ring.png")),
-    ("mote", include_bytes!("../../assets/sprites/mote.png")),
-    ("kanji", include_bytes!("../../assets/sprites/kanji.png")),
+    ("spark", include_bytes!("../assets/sprites/spark.png")),
+    ("glow", include_bytes!("../assets/sprites/glow.png")),
+    ("gem", include_bytes!("../assets/sprites/gem.png")),
+    ("bomb_rock", include_bytes!("../assets/sprites/bomb_rock.png")),
+    ("bomb_glow", include_bytes!("../assets/sprites/bomb_glow.png")),
+    ("stone_rim", include_bytes!("../assets/sprites/stone_rim.png")),
+    ("tether_face", include_bytes!("../assets/sprites/tether_face.png")),
+    ("lantern_off", include_bytes!("../assets/sprites/lantern_off.png")),
+    ("lantern_on", include_bytes!("../assets/sprites/lantern_on.png")),
+    ("shadow", include_bytes!("../assets/sprites/shadow.png")),
+    ("ring", include_bytes!("../assets/sprites/ring.png")),
+    ("mote", include_bytes!("../assets/sprites/mote.png")),
+    ("kanji", include_bytes!("../assets/sprites/kanji.png")),
+    ("moon", include_bytes!("../assets/sprites/moon.png")),
 ];
 
 fn decode(bytes: &[u8]) -> Image {
@@ -219,7 +224,7 @@ mod tests {
     #[test]
     fn every_title_and_lesson_glyph_is_packed() {
         let art = load();
-        let needed = "HIBANA Tap to veer Start How to play Scores Hold & Release The spark runs along the stones. One tap veers it. ×1";
+        let needed = "HIBANA Tap to veer Start How to play Scores Rifts Tethers The spark runs along the stones. One tap veers it. ×1";
         for size in [16u16, 20, 22, 26, 32, 48] {
             for ch in needed.chars() {
                 assert!(art.glyphs.contains_key(&(ch, size)), "missing {ch:?} at {size}");
@@ -227,6 +232,14 @@ mod tests {
         }
         for ch in "0123456789×".chars() {
             assert!(art.glyphs.contains_key(&(ch, 64)), "missing score glyph {ch:?}");
+        }
+    }
+
+    #[test]
+    fn every_picture_fits_in_the_atlas() {
+        let art = load();
+        for (name, _) in PROPS {
+            assert_ne!(art.prop_uv[name], [0.0, 0.0, 1.0, 1.0], "{name} did not fit");
         }
     }
 }

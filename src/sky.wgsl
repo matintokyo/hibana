@@ -47,14 +47,14 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let t = smoothstep(0.0, 0.9, uv.y);
     var col = mix(sky.top.rgb, sky.bottom.rgb, t);
+    // The glow around the moon, measured in screen heights so it stays round.
+    // The moon itself is a picture drawn over the sky.
     var m = uv - sky.moon_center;
-    let aspect = sky.resolution.y / max(sky.resolution.x, 1.0);
-    m.x = m.x * aspect;
+    m.x = m.x * sky.resolution.x / max(sky.resolution.y, 1.0);
     let md = length(m);
-    let halo = smoothstep(sky.moon_radius * 8.0, sky.moon_radius, md);
-    col = col + sky.glow.rgb * halo * 0.50;
-    let disc = smoothstep(sky.moon_radius, sky.moon_radius * 0.72, md);
-    col = mix(col, sky.moon.rgb, disc * 0.95);
+    let rim = smoothstep(sky.moon_radius * 2.3, sky.moon_radius * 0.7, md);
+    let haze = smoothstep(sky.moon_radius * 6.0, sky.moon_radius, md);
+    col = col + sky.glow.rgb * (rim * rim * 0.45 + haze * haze * 0.12);
     if (uv.y < 0.52) {
         let grid = uv * vec2<f32>(48.0, 86.0);
         let cell = floor(grid);

@@ -4,13 +4,16 @@
 #[derive(Clone, Copy, Debug)]
 pub enum Cue {
     BeginRun,
-    Stone { index: i32, gate: i32 },
+    /// The beat for stone `index`, due in `delay` seconds, when the spark
+    /// crosses its center. It is scheduled so it is heard at that moment.
+    Stone { index: i32, gate: i32, delay: f32 },
     Tap,
     Perfect { combo: i32 },
     Hop,
     LineBegin,
     LineClear,
-    Lantern,
+    /// A lantern banked the bonus. `gained` is what reached the score.
+    Bank { gained: i32 },
     Gate,
     Gem,
     GemSet,
@@ -159,6 +162,13 @@ struct Web {
     /// Created on the first press, after Safari has allowed sound. The gain
     /// is what turns the tone off, so the oscillator is not left running.
     line: std::cell::RefCell<Option<LineVoice>>,
+    /// Beats are scheduled ahead and play through this bus, so a pause or a
+    /// fall can cut beats that are already scheduled. A new bus replaces it.
+    beats: std::cell::RefCell<web_sys::GainNode>,
+    /// While a beat is being scheduled: where its voices go, and how far ahead
+    /// of now they start.
+    to_beats: std::cell::Cell<bool>,
+    ahead: std::cell::Cell<f64>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -177,13 +187,50 @@ impl Web {
         master.gain().set_value(0.85);
         master.connect_with_audio_node(&ctx.destination()).ok()?;
         let noise = noise_buffer(&ctx)?;
+        let beats = ctx.create_gain().ok()?;
+        beats.connect_with_audio_node(&master).ok()?;
         Some(Self {
             ctx,
             master,
             noise,
             bass: std::cell::RefCell::new(Vec::new()),
             line: std::cell::RefCell::new(None),
+            beats: std::cell::RefCell::new(beats),
+            to_beats: std::cell::Cell::new(false),
+            ahead: std::cell::Cell::new(0.0),
         })
+    }
+
+    /// Where a voice connects: the beat bus while a beat is scheduled.
+    fn out(&self) -> web_sys::GainNode {
+        if self.to_beats.get() {
+            self.beats.borrow().clone()
+        } else {
+            self.master.clone()
+        }
+    }
+
+    /// Silence beats already scheduled, and start a fresh bus for new ones.
+    fn cut_beats(&self) {
+        let old = self.beats.borrow().clone();
+        let _ = old.gain().cancel_scheduled_values(self.ctx.current_time());
+        old.gain().set_value(0.0);
+        if let Ok(fresh) = self.ctx.create_gain() {
+            if fresh.connect_with_audio_node(&self.master).is_ok() {
+                *self.beats.borrow_mut() = fresh;
+            }
+        }
+    }
+
+    /// How long the browser takes to get sound out of the speaker, in seconds.
+    fn output_latency(&self) -> f64 {
+        let read = |key: &str| {
+            js_sys::Reflect::get(&self.ctx, &key.into())
+                .ok()
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v >= 0.0)
+        };
+        read("outputLatency").or_else(|| read("baseLatency")).unwrap_or(0.0).min(0.25)
     }
 
     fn unlock(&self) {
@@ -193,7 +240,7 @@ impl Web {
     }
 
     fn now(&self) -> f64 {
-        self.ctx.current_time()
+        self.ctx.current_time() + self.ahead.get()
     }
 
     fn tone(&self, freq: f32, delay: f64, dur: f64, gain: f32) {
@@ -206,7 +253,7 @@ impl Web {
         let _ = g.gain().exponential_ramp_to_value_at_time(gain.max(0.0002), t + 0.012);
         let _ = g.gain().exponential_ramp_to_value_at_time(0.0001, t + dur);
         let _ = osc.connect_with_audio_node(&g);
-        let _ = g.connect_with_audio_node(&self.master);
+        let _ = g.connect_with_audio_node(&self.out());
         let _ = osc.start_with_when(t);
         let _ = osc.stop_with_when(t + dur + 0.02);
     }
@@ -219,7 +266,7 @@ impl Web {
         let _ = g.gain().set_value_at_time(gain, t);
         let _ = g.gain().exponential_ramp_to_value_at_time(0.0001, t + dur);
         let _ = src.connect_with_audio_node(&g);
-        let _ = g.connect_with_audio_node(&self.master);
+        let _ = g.connect_with_audio_node(&self.out());
         let _ = src.start_with_when(t);
         let _ = src.stop_with_when(t + dur + 0.02);
     }
@@ -227,11 +274,13 @@ impl Web {
     fn play(&self, cue: Cue) {
         match cue {
             Cue::BeginRun | Cue::Title => {
+                self.cut_beats();
                 self.silence_bass();
                 self.stop_line();
                 self.stone(0, 0);
             }
             Cue::Pause | Cue::Die => {
+                self.cut_beats();
                 self.silence_bass();
                 self.stop_line();
                 if matches!(cue, Cue::Die) {
@@ -239,7 +288,15 @@ impl Web {
                     self.noise(0.0, 0.38, 0.16);
                 }
             }
-            Cue::Stone { index, gate } => self.stone(index, gate),
+            Cue::Stone { index, gate, delay } => {
+                // Start it early by the output delay, so it is heard on time.
+                let ahead = (delay as f64 - self.output_latency()).max(0.0);
+                self.ahead.set(ahead);
+                self.to_beats.set(true);
+                self.stone(index, gate);
+                self.to_beats.set(false);
+                self.ahead.set(0.0);
+            }
             Cue::Tap => {
                 self.tone(720.0, 0.0, 0.045, 0.16);
                 self.noise(0.0, 0.03, 0.05);
@@ -257,9 +314,14 @@ impl Web {
                 self.tone(740.0, 0.0, 0.16, 0.065);
                 self.tone(1174.0, 0.0, 0.18, 0.04);
             }
-            Cue::Lantern => {
-                self.tone(392.0, 0.0, 0.20, 0.08);
-                self.tone(784.0, 0.0, 0.16, 0.05);
+            Cue::Bank { gained } => {
+                if gained > 0 {
+                    self.tone(392.0, 0.0, 0.20, 0.08);
+                    self.tone(784.0, 0.0, 0.16, 0.05);
+                    self.tone(1046.0, 0.06, 0.22, 0.05);
+                } else {
+                    self.tone(196.0, 0.0, 0.26, 0.07);
+                }
             }
             Cue::Gate => {
                 self.tone(494.0, 0.0, 0.12, 0.09);
@@ -336,11 +398,11 @@ impl Web {
         osc.set_type(web_sys::OscillatorType::Sine);
         osc.frequency().set_value(hz);
         let t = self.now();
-        gain.gain().set_value(level);
+        gain.gain().set_value(0.0);
         let _ = gain.gain().set_value_at_time(level, t);
         let _ = gain.gain().set_target_at_time(0.0, t, 1.0 / 12.0);
         osc.connect_with_audio_node(&gain).ok()?;
-        gain.connect_with_audio_node(&self.master).ok()?;
+        gain.connect_with_audio_node(&self.out()).ok()?;
         osc.start_with_when(t).ok()?;
         let _ = osc.stop_with_when(t + 0.5);
         Some(gain)
@@ -360,12 +422,12 @@ impl Web {
         let Ok(g) = self.ctx.create_gain() else { return };
         osc.set_type(web_sys::OscillatorType::Sine);
         let t = self.now();
-        osc.frequency().set_value(156.0);
+        let _ = osc.frequency().set_value_at_time(156.0, t);
         let _ = osc.frequency().linear_ramp_to_value_at_time(36.0, t + 0.10);
-        g.gain().set_value(0.20);
+        let _ = g.gain().set_value_at_time(0.20, t);
         let _ = g.gain().linear_ramp_to_value_at_time(0.0001, t + 0.10);
         let _ = osc.connect_with_audio_node(&g);
-        let _ = g.connect_with_audio_node(&self.master);
+        let _ = g.connect_with_audio_node(&self.out());
         let _ = osc.start_with_when(t);
         let _ = osc.stop_with_when(t + 0.12);
     }
