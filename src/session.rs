@@ -565,6 +565,8 @@ impl Session {
     }
 
     fn start_run(&mut self, cues: &mut Vec<Cue>) {
+        // Each run's timing readout starts fresh.
+        self.turns_ms.clear();
         let seed = now_ms();
         self.run = Run::new(seed, "");
         self.drill = "";
