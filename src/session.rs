@@ -1086,7 +1086,9 @@ impl Session {
             if draw.lantern && ahead < 0.0 {
                 fade = fade.max(self.sky_band(at[1]));
             }
-            if fade < 0.02 {
+            // A lantern ahead shows before its stone does, so it can be seen coming.
+            let beacon = draw.lantern && ahead > 0.0;
+            if fade < 0.02 && !beacon {
                 continue;
             }
             let light = self.light_at(draw.x, draw.z);
@@ -1140,7 +1142,8 @@ impl Session {
             self.sprite(&mut frame.back, TEX_PROPS, false, gem_at, [192.0 * gscl, 192.0 * gscl], self.prop("gem"), [tint[0] * shine, tint[1] * shine, tint[2] * shine, gem_fade], rot, 0.0, 0.0);
         }
         if p.lantern && p.gate_to <= 0 {
-            self.paint_lantern(frame, p.i, at, fade, None);
+            let seen = if passed { fade } else { fade.max(self.sky_band(at[1])) };
+            self.paint_lantern(frame, p.i, at, seen, None);
         }
     }
 
@@ -1172,6 +1175,10 @@ impl Session {
             self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [1.0, 0.84, 0.56, 0.55 * fade * flicker], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern_on"), [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
         } else {
+            // Unlit, it gives a faint white glow that breathes, so it can be seen coming.
+            let breath = 0.85 + 0.15 * (self.time * 2.0 + i as f32).sin();
+            let g = 130.0 * zoom;
+            self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [0.86, 0.90, 1.0, 0.34 * fade * breath], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern_off"), [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
         }
     }
