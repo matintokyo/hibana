@@ -27,9 +27,9 @@ const LANTERN_NEAR_REACH: f32 = 3.4;
 const SPARK_FULL: f32 = 2.6;
 const SPARK_REACH: f32 = 4.8;
 /// How bright the spark's own light is in full darkness. Near a lantern it is 1.
-const SPARK_DARK: f32 = 0.38;
-const AMBIENT: f32 = 0.12;
-const SKY_FLOOR: f32 = 0.32;
+const SPARK_DARK: f32 = 0.46;
+const AMBIENT: f32 = 0.17;
+const SKY_FLOOR: f32 = 0.38;
 /// The moon's radius, as a share of the screen's height.
 const MOON_RADIUS: f32 = 0.045;
 /// The lantern picture's size on screen, before the camera zoom.
@@ -1032,7 +1032,8 @@ impl Session {
         if self.run.platforms.is_empty() {
             return;
         }
-        let first = (self.run.next_index - 5).max(0);
+        // Lit lanterns stay in view behind the spark, so reach further back.
+        let first = (self.run.next_index - 16).max(0);
         let last = (self.run.platforms.len() as i32 - 1).min(self.run.next_index + 13);
         let mut stones: Vec<(i32, bool)> = Vec::new();
         for i in first..=last {
@@ -1057,6 +1058,10 @@ impl Session {
             let mut fade = self.distance_fade(ahead) * self.sky_band(at[1]);
             if draw.gate_to > 0 && ahead > -0.4 {
                 fade = fade.max(0.92);
+            }
+            // A lantern passed keeps shining until it leaves the screen.
+            if draw.lantern && ahead < 0.0 {
+                fade = fade.max(self.sky_band(at[1]));
             }
             if fade < 0.02 {
                 continue;
@@ -1087,15 +1092,14 @@ impl Session {
             self.sprite(&mut frame.back, TEX_PROPS, true, [at[0], at[1] - 2.0], [256.0 * gs, 256.0 * gs * 0.72], self.prop("glow"), col, 0.0, 0.0, 0.0);
         }
         if p.bomb {
-            // The seal is cut into the stone and lights itself, so it reads in the dark.
+            // A mine set into the stone. Its magma lights itself, so it reads in the dark.
             let pulse = 0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin();
             let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
-            let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.26, 0.16] };
-            let lit = light.max(0.6);
-            let seal = self.prop("bomb_seal");
-            self.sprite(&mut frame.back, TEX_PROPS, false, at, size, seal, [tint[0] * lit, tint[1] * lit, tint[2] * lit, bomb_fade], 0.0, 0.0, 0.0);
-            self.sprite(&mut frame.back, TEX_PROPS, true, at, size, seal, [tint[0] * 0.55 * pulse, tint[1] * 0.55 * pulse, tint[2] * 0.55 * pulse, bomb_fade], 0.0, 0.0, 0.0);
-            self.sprite(&mut frame.back, TEX_PROPS, true, at, [size[0] * 1.15, size[1] * 1.15], self.prop("glow"), [tint[0], tint[1], tint[2], 0.30 * pulse * bomb_fade], 0.0, 0.0, 0.0);
+            let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.42, 0.14] };
+            let lit = light.max(0.5);
+            self.sprite(&mut frame.back, TEX_PROPS, false, at, size, self.prop("bomb_rock"), [lit, lit, lit, bomb_fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, at, size, self.prop("bomb_glow"), [tint[0] * pulse, tint[1] * pulse, tint[2] * pulse, bomb_fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, at, [size[0] * 1.15, size[1] * 1.15], self.prop("glow"), [tint[0], tint[1], tint[2], 0.15 * pulse * bomb_fade], 0.0, 0.0, 0.0);
         }
         if p.gem_color >= 0 && !passed {
             let tint = GEMS[p.gem_color.clamp(0, 6) as usize];
@@ -1149,7 +1153,7 @@ impl Session {
         if self.run.platforms.is_empty() {
             return;
         }
-        let first = (self.run.next_index - 3).max(0);
+        let first = (self.run.next_index - 16).max(0);
         let last = (self.run.platforms.len() as i32 - 1).min(self.run.next_index + 16);
         let mut shown = 0;
         for i in first..=last {
@@ -1165,13 +1169,8 @@ impl Session {
             }
             let at = self.project(x, z);
             let ahead = z - self.run.pz;
-            let fade = if ahead > 13.5 {
-                (1.0 - (ahead - 13.5) / 2.5).clamp(0.0, 1.0)
-            } else if ahead < -1.2 {
-                ((ahead + 2.4) / 1.2).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
+            // A gate passed stays, with its lantern, until it leaves the screen.
+            let fade = if ahead > 13.5 { (1.0 - (ahead - 13.5) / 2.5).clamp(0.0, 1.0) } else { 1.0 };
             if fade < 0.02 {
                 continue;
             }
