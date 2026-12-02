@@ -29,6 +29,8 @@ const SPARK_REACH: f32 = 4.8;
 /// How bright the spark's own light is in full darkness. Near a lantern it is 1.
 const SPARK_DARK: f32 = 0.46;
 const AMBIENT: f32 = 0.17;
+/// How far ahead, in seconds, beats are scheduled before the spark reaches them.
+const BEAT_AHEAD: f32 = 0.12;
 /// Seconds a banked bonus takes to fly from its lantern into the score.
 const FLY_TIME: f32 = 0.6;
 const SKY_FLOOR: f32 = 0.38;
@@ -254,6 +256,8 @@ pub struct Session {
     holds: Vec<Hold>,
     /// Bonuses flying into the score. The score shown waits for them to land.
     flies: Vec<Fly>,
+    /// The next stone whose beat is not yet scheduled.
+    beat_next: i32,
 }
 
 impl Session {
@@ -318,6 +322,7 @@ impl Session {
             env: 1.0,
             holds: Vec::new(),
             flies: Vec::new(),
+            beat_next: 0,
         };
         session.snap();
         let mut s = 1u32;
@@ -395,6 +400,7 @@ impl Session {
             self.consume(events, &mut cues);
             self.track_holds();
             self.trace(dt);
+            self.schedule_beats(&mut cues);
             if self.drilling() {
                 self.advance_drill(dt, &mut cues);
             }
@@ -506,6 +512,8 @@ impl Session {
     fn resume(&mut self, cues: &mut Vec<Cue>) {
         self.phase = Phase::Play;
         cues.push(Cue::BeginRun);
+        // Beats scheduled before the pause were cut; schedule them again.
+        self.beat_next = 0;
     }
 
     fn try_action(&mut self, cues: &mut Vec<Cue>) {
@@ -627,7 +635,6 @@ impl Session {
         for event in events {
             match event {
                 Event::Land { index, corner, .. } => {
-                    cues.push(Cue::Stone { index, gate: self.run.gate });
                     self.ignite.insert(index, 1.0);
                     self.spark_stretch = self.spark_stretch.max(0.12);
                     self.score_punch = self.score_punch.max(1.06);
@@ -774,7 +781,7 @@ impl Session {
             return;
         }
         self.title_clock %= hop;
-        cues.push(Cue::Stone { index: self.title_step, gate: 0 });
+        cues.push(Cue::Stone { index: self.title_step, gate: 0, delay: 0.0 });
         self.title_step = (self.title_step + 1) % 16;
     }
 
@@ -837,6 +844,26 @@ impl Session {
         }
     }
 
+    /// Schedules the beat of each stone the spark is about to cross, timed to
+    /// the moment it crosses the stone's center. Speed is steady between
+    /// gates, so that moment is known a little ahead.
+    fn schedule_beats(&mut self, cues: &mut Vec<Cue>) {
+        if !self.run.alive || self.run.speed <= 0.0 {
+            return;
+        }
+        let mut i = self.beat_next.max(self.run.next_index);
+        while let Some(p) = self.run.platforms.get(i as usize) {
+            let dz = p.z - self.run.pz;
+            if dz > self.run.speed * BEAT_AHEAD {
+                break;
+            }
+            let gate = if p.gate_to > self.run.gate { p.gate_to } else { self.run.gate };
+            cues.push(Cue::Stone { index: p.i, gate, delay: (dz / self.run.speed).max(0.0) });
+            i += 1;
+        }
+        self.beat_next = i;
+    }
+
     fn trace(&mut self, dt: f32) {
         self.trail_clock += dt;
         if self.trail.is_empty() || self.trail_clock >= 0.012 {
@@ -858,6 +885,7 @@ impl Session {
         self.catches.clear();
         self.holds.clear();
         self.flies.clear();
+        self.beat_next = 0;
         self.light_z = 0.0;
         self.env = 1.0;
     }
