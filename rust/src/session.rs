@@ -26,6 +26,8 @@ const LANTERN_NEAR: f32 = 1.6;
 const LANTERN_NEAR_REACH: f32 = 3.4;
 const SPARK_FULL: f32 = 2.6;
 const SPARK_REACH: f32 = 4.8;
+/// How bright the spark's own light is in full darkness. Near a lantern it is 1.
+const SPARK_DARK: f32 = 0.38;
 const AMBIENT: f32 = 0.12;
 const SKY_FLOOR: f32 = 0.32;
 /// The moon's radius, as a share of the screen's height.
@@ -864,7 +866,8 @@ impl Session {
         let scene = AMBIENT + (1.0 - AMBIENT) * self.env;
         let lantern = 1.0 - smooth(LANTERN_NEAR, LANTERN_NEAR_REACH, (z - self.light_z).abs());
         let d = ((x - self.run.px).powi(2) + (z - self.run.pz).powi(2)).sqrt();
-        let spark = 1.0 - smooth(SPARK_FULL, SPARK_REACH, d);
+        // The spark is a small light: in the dark it shows the next stones, dimly.
+        let spark = (1.0 - smooth(SPARK_FULL, SPARK_REACH, d)) * (SPARK_DARK + (1.0 - SPARK_DARK) * self.env);
         scene.max(if self.light_z > 0.0 { lantern } else { 0.0 }).max(spark)
     }
 
@@ -872,6 +875,11 @@ impl Session {
     fn moon_center(&self) -> [f32; 2] {
         let drift = (self.time * 0.05).sin() * 0.006;
         [self.view_w * (0.14 + drift), self.view_h * 0.10]
+    }
+
+    /// The spark's glow, a little smaller in the dark so it does not light the stones.
+    fn spark_glow(&self) -> f32 {
+        if self.dark() { 0.6 + 0.4 * self.env } else { 1.0 }
     }
 
     /// How lit the sky and hills are, from `SKY_FLOOR` to 1.
@@ -1062,8 +1070,11 @@ impl Session {
             // A line stone is darker and settled, so its mark carries it.
             let line = draw.line_id != 0;
             let shade = if line { light * 0.72 } else { light };
-            let quiet = if line { 1.0 } else { 0.0 };
-            self.sprite(&mut frame.back, TEX_TILE, false, at, size, [0.0, 0.0, 1.0, 1.0], [shade, shade, shade, fade], 0.0, quiet, quiet);
+            // Stones lose their shine as the dark comes in.
+            let gloss_lost = if self.dark() { 1.0 - light } else { 0.0 };
+            let quiet = if line { 1.0 } else { gloss_lost.clamp(0.0, 1.0) };
+            let mode = if quiet > 0.0 { 1.0 } else { 0.0 };
+            self.sprite(&mut frame.back, TEX_TILE, false, at, size, [0.0, 0.0, 1.0, 1.0], [shade, shade, shade, fade], 0.0, quiet, mode);
             self.paint_stone_extras(frame, act, &draw, at, size, ahead, fade, hot, light);
         }
     }
@@ -1072,7 +1083,7 @@ impl Session {
         let passed = p.i < self.run.next_index;
         if hot > 0.02 {
             let gs = 0.62 * self.cam_zoom * (1.0 + hot * 0.25);
-            let col = [act.edge[0], act.edge[1], act.edge[2], (hot * 0.85).min(1.0) * fade];
+            let col = [act.edge[0], act.edge[1], act.edge[2], (hot * 0.85).min(1.0) * fade * light];
             self.sprite(&mut frame.back, TEX_PROPS, true, [at[0], at[1] - 2.0], [256.0 * gs, 256.0 * gs * 0.72], self.prop("glow"), col, 0.0, 0.0, 0.0);
         }
         if p.bomb {
@@ -1273,7 +1284,7 @@ impl Session {
             return;
         }
         let hs = 0.62 * self.cam_zoom * (1.0 + self.spark_stretch);
-        self.sprite(&mut frame.front, TEX_PROPS, true, [at[0], at[1] + 2.0], [256.0 * hs, 256.0 * hs], self.prop("glow"), [1.0, 0.52, 0.2, 0.72 * fade], 0.0, 0.0, 0.0);
+        self.sprite(&mut frame.front, TEX_PROPS, true, [at[0], at[1] + 2.0], [256.0 * hs, 256.0 * hs], self.prop("glow"), [1.0, 0.52, 0.2, 0.72 * fade * self.spark_glow()], 0.0, 0.0, 0.0);
         let sc = 0.27 * self.cam_zoom * fade;
         let rot = (self.time * 1.4).sin() * 0.08;
         self.sprite(
