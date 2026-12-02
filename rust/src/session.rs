@@ -29,7 +29,7 @@ const SPARK_REACH: f32 = 4.8;
 const AMBIENT: f32 = 0.12;
 const SKY_FLOOR: f32 = 0.32;
 /// The moon's radius, as a share of the screen's height.
-const MOON_RADIUS: f32 = 0.04;
+const MOON_RADIUS: f32 = 0.045;
 /// The lantern picture's size on screen, before the camera zoom.
 const LANTERN_SCALE: f32 = 0.5;
 /// How far the lantern's footprint hangs above its stone, before zoom.

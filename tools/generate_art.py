@@ -344,21 +344,24 @@ def make_lantern(lit: bool) -> Image.Image:
 
 
 def make_moon() -> Image.Image:
-    """A full moon with soft, cloudy seas, lit from the upper left, its far
-    side fading into the sky and its rim soft. Square, so it is round on any
-    screen."""
+    """A full moon of rock: bright-rimmed craters, rays from a young crater,
+    and ridged mountain ranges with relief lit from the upper left, their
+    shadows a soft blue. The far side fades into the sky and the rim is
+    soft. Square, so it is round on any screen."""
     import numpy as np
 
     n = 1024
+    rng = np.random.default_rng(29)
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
     u = (xx - n / 2 + 0.5) / (n / 2 - 4)
     v = (yy - n / 2 + 0.5) / (n / 2 - 4)
     r = np.sqrt(u * u + v * v)
 
-    def noise(scale: float, seed: int) -> np.ndarray:
-        cells = int(np.ceil(2 * scale)) + 3
-        g = np.random.default_rng(seed).random((cells, cells)).astype(np.float32)
-        fx, fy = (u + 1) * scale, (v + 1) * scale
+    def noise(cells: int, seed: int, X=None, Y=None) -> np.ndarray:
+        X = xx / n if X is None else X
+        Y = yy / n if Y is None else Y
+        g = np.random.default_rng(seed).random((cells + 3, cells + 3)).astype(np.float32)
+        fx, fy = np.clip(X, 0, 0.999) * cells, np.clip(Y, 0, 0.999) * cells
         ix, iy = fx.astype(int), fy.astype(int)
         tx, ty = fx - ix, fy - iy
         tx = tx * tx * tx * (tx * (tx * 6 - 15) + 10)
@@ -367,32 +370,89 @@ def make_moon() -> Image.Image:
         bottom = g[iy + 1, ix] * (1 - tx) + g[iy + 1, ix + 1] * tx
         return top * (1 - ty) + bottom * ty
 
-    def fbm(scale: float, seed: int) -> np.ndarray:
-        return 0.5 * noise(scale, seed) + 0.3 * noise(scale * 2.1, seed + 1) + 0.2 * noise(scale * 4.3, seed + 2)
+    def fbm(base: int, seed: int, octaves: int, X=None, Y=None, ridged=False) -> np.ndarray:
+        out = np.zeros((n, n), np.float32)
+        amp, total = 1.0, 0.0
+        for o in range(octaves):
+            layer = noise(base * 2 ** o, seed + o, X, Y)
+            if ridged:
+                layer = 1.0 - np.abs(layer * 2 - 1)
+                layer = layer * layer
+            out += amp * layer
+            total += amp
+            amp *= 0.55
+        return out / total
 
-    limb = np.sqrt(np.clip(1.0 - r * r, 0, 1))
-    seas = fbm(1.5, 7)
-    pits = fbm(6.0, 13)
-    t = np.clip((seas - 0.38) / 0.34, 0, 1)
-    face = (0.80 + 0.20 * limb) * (0.95 + 0.07 * pits)
-    # Seas are a soft blue rather than a darker gray.
-    sea = t * t * (3 - 2 * t)
-    sea = np.asarray(Image.fromarray((sea * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(18)), np.float32)[..., None] / 255 * 0.85
+    def blur(a: np.ndarray, radius: float) -> np.ndarray:
+        img = Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
+        return np.asarray(img.filter(ImageFilter.GaussianBlur(radius)), np.float32) / 255
+
+    speckle = blur(rng.random((n, n)).astype(np.float32), 1.2)
+    albedo = 0.80 + 0.10 * (fbm(24, 3, 4) - 0.5) + 0.10 * (speckle - 0.5)
+
+    # Mountain ranges where the old seas were, with ridges that wander.
+    ranges = blur(np.clip((fbm(3, 11, 6) - 0.47) / 0.12, 0, 1), 16)
+    wx = xx / n + 0.06 * (fbm(4, 41, 3) - 0.5)
+    wy = yy / n + 0.06 * (fbm(4, 43, 3) - 0.5)
+    height = ranges * (0.35 + fbm(10, 51, 5, wx, wy, ridged=True)) * 1.6
+    albedo *= 1.0 - 0.10 * ranges
+
+    # Craters: a bowl with a raised rim, and a bright ring.
+    for _ in range(420):
+        cx, cy = rng.uniform(-1, 1, 2)
+        if cx * cx + cy * cy > 1.0:
+            continue
+        rad = min(0.012 / rng.uniform(0.08, 1.0) ** 0.9, 0.09)
+        px, py = int((cx + 1) * n / 2), int((cy + 1) * n / 2)
+        reach = int(rad * n / 2 * 1.6) + 2
+        y0, y1 = max(py - reach, 0), min(py + reach, n)
+        x0, x1 = max(px - reach, 0), min(px + reach, n)
+        du = u[y0:y1, x0:x1] - cx
+        dv = v[y0:y1, x0:x1] - cy
+        d = np.sqrt(du * du + dv * dv) / rad
+        bowl = np.clip(1.0 - d * d, 0, 1)
+        rim = np.exp(-((d - 1.0) / 0.16) ** 2)
+        height[y0:y1, x0:x1] += rad * 9.0 * (0.45 * rim - bowl)
+        albedo[y0:y1, x0:x1] *= 1.0 - 0.08 * bowl
+        albedo[y0:y1, x0:x1] += 0.08 * rim
+
+    # A young crater with bright rays, low on the face.
+    du, dv = u - 0.18, v - 0.56
+    dist = np.sqrt(du * du + dv * dv)
+    ang = np.arctan2(dv, du)
+    rays = np.zeros((n, n), np.float32)
+    for a in rng.uniform(-np.pi, np.pi, 24):
+        width = rng.uniform(0.015, 0.045)
+        length = rng.uniform(0.4, 1.1)
+        delta = np.angle(np.exp(1j * (ang - a)))
+        rays += np.exp(-(delta / width) ** 2) * np.clip(1 - dist / length, 0, 1)
+    albedo += 0.08 * np.clip(rays, 0, 1) * (dist > 0.03)
+    albedo += 0.18 * np.exp(-(dist / 0.022) ** 2)
+
+    # Relief, lit from the upper left. Shadows lean blue, not black.
+    hy, hx = np.gradient(height * n * 0.02)
+    light = np.array([-0.55, -0.62, 0.56], np.float32)
+    light /= np.linalg.norm(light)
+    norm = np.sqrt(hx * hx + hy * hy + 1.0)
+    lit = (-hx * light[0] - hy * light[1] + light[2]) / norm / light[2]
+    lit = np.clip(lit, 0.25, 1.6)
     land = np.array([0.96, 0.97, 1.0], np.float32)
-    water = np.array([0.72, 0.79, 0.92], np.float32)
+    shadow = np.array([0.70, 0.78, 0.94], np.float32)
+    dark = np.clip(1.0 - lit, 0, 1)[..., None]
+    color = land * (1 - dark) + shadow * dark
+    limb = np.sqrt(np.clip(1.0 - r * r, 0, 1))
+    shade = albedo * (0.84 + 0.16 * limb ** 0.6) * (0.55 + 0.45 * lit)
 
-    # Lit from the upper left; the far side fades softly into the sky.
+    # The far side fades softly into the sky.
     side = u * -0.6 + v * -0.8
     phase = np.clip((side + 0.80) / 1.10, 0, 1)
     phase = phase * phase * (3 - 2 * phase)
-    tint = land * (1 - sea) + water * sea
-    rgb = np.clip(face[..., None] * tint * 1.06 * (0.35 + 0.65 * phase[..., None]), 0, 1)
-    # A soft rim instead of a hard circle.
+    rgb = np.clip(shade[..., None] * color * 1.22 * (0.35 + 0.65 * phase[..., None]), 0, 1)
     edge = np.clip((1.0 - r) / 0.07, 0, 1)
     alpha = edge * edge * (3 - 2 * edge) * (0.10 + 0.90 * phase)
     img = np.dstack([rgb, alpha[..., None]])
     out = Image.fromarray((img * 255 + 0.5).astype(np.uint8), "RGBA")
-    return out.resize((224, 224), Image.Resampling.LANCZOS)
+    return out.resize((320, 320), Image.Resampling.LANCZOS)
 
 
 def make_mote() -> Image.Image:
