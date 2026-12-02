@@ -1,4 +1,4 @@
-//! The track. Ported from the Godot run model: the spark moves forward in z
+//! The track and its rules. The spark moves forward in z
 //! and sideways in x at the same rate. A tap flips the sign of x. Stones are
 //! diamonds. A centered flip at a bend stays on the stones.
 
@@ -31,16 +31,6 @@ pub enum Death {
 }
 
 impl Death {
-    pub fn code(self) -> &'static str {
-        match self {
-            Death::Early => "early",
-            Death::Late => "late",
-            Death::Bomb => "bomb",
-            Death::Line => "line",
-            Death::Edge => "edge",
-        }
-    }
-
     pub fn copy(self) -> &'static str {
         match self {
             Death::Early => "Too soon",
@@ -54,13 +44,12 @@ impl Death {
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    Land { index: i32, x: f32, z: f32, corner: bool },
+    Land { index: i32, corner: bool },
     Perfect { combo: i32, x: f32, z: f32 },
     Near { x: f32, z: f32 },
-    Break,
     Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
-    Hop { x: f32, z: f32 },
-    Line { x: f32, z: f32 },
+    Hop,
+    Line,
     Lantern { x: f32, z: f32 },
     Gate { gate: i32, x: f32, z: f32 },
     Die { reason: Death },
@@ -83,7 +72,6 @@ pub struct Platform {
     pub corner: bool,
     pub choice: bool,
     pub lantern: bool,
-    pub gem: bool,
     pub gem_color: i32,
     pub bomb: bool,
     pub line_id: i32,
@@ -105,7 +93,6 @@ impl Platform {
             corner: false,
             choice: false,
             lantern: false,
-            gem: false,
             gem_color: -1,
             bomb: false,
             line_id: 0,
@@ -157,14 +144,10 @@ pub struct Run {
     pub alive: bool,
     pub score: i32,
     pub combo: i32,
-    pub max_combo: i32,
     pub perfects: i32,
-    pub lanterns: i32,
     pub gem_filled: [bool; GEM_KINDS],
-    pub cleared: i32,
     pub next_index: i32,
     pub death_reason: Death,
-    pub seed_value: u64,
     pub tutorial: bool,
     pub drill_mark: i32,
     pub hopping: bool,
@@ -208,14 +191,10 @@ impl Run {
             alive: true,
             score: 0,
             combo: 0,
-            max_combo: 0,
             perfects: 0,
-            lanterns: 0,
             gem_filled: [false; GEM_KINDS],
-            cleared: 0,
             next_index: 1,
             death_reason: Death::Edge,
-            seed_value: seed,
             tutorial: false,
             drill_mark: -1,
             hopping: false,
@@ -500,19 +479,16 @@ impl Run {
             && self.platforms[self.next_index as usize].z <= self.pz
         {
             let idx = self.next_index as usize;
-            let main_x = self.platforms[idx].x;
-            let main_z = self.platforms[idx].z;
             let chosen = self.stone_here(idx, self.px, self.pz);
             let Some(p_i) = chosen else {
                 self.die(events, self.classify());
                 return;
             };
-            let (bomb, line_id, line_at, x, z) = self.stone_bits(idx, p_i);
+            let (bomb, line_id, line_at) = self.stone_bits(idx, p_i);
             if bomb {
                 if self.hopping && self.hop_bomb_i == self.stone_index(idx, p_i) {
-                    events.push(Event::Hop { x, z });
+                    events.push(Event::Hop);
                     self.next_index += 1;
-                    self.cleared = self.next_index - 1;
                     continue;
                 }
                 self.die(events, Death::Bomb);
@@ -525,12 +501,10 @@ impl Run {
             let done = line_id != 0 && line_at == 2 && self.line_hold == line_id;
             self.award(idx, p_i, events);
             if done {
-                events.push(Event::Line { x, z });
+                events.push(Event::Line);
                 self.line_hold = 0;
             }
-            let _ = (main_x, main_z);
             self.next_index += 1;
-            self.cleared = self.next_index - 1;
         }
         if self.hopping && self.pz >= self.hop_to_z {
             self.hopping = false;
@@ -544,12 +518,12 @@ impl Run {
         }
     }
 
-    fn stone_bits(&self, main: usize, which: StonePick) -> (bool, i32, i32, f32, f32) {
+    fn stone_bits(&self, main: usize, which: StonePick) -> (bool, i32, i32) {
         let p = match which {
             StonePick::Main => &self.platforms[main],
             StonePick::Alt => self.platforms[main].alt.as_ref().unwrap(),
         };
-        (p.bomb, p.line_id, p.line_at, p.x, p.z)
+        (p.bomb, p.line_id, p.line_at)
     }
 
     fn award(&mut self, main: usize, which: StonePick, events: &mut Vec<Event>) {
@@ -557,16 +531,10 @@ impl Run {
             StonePick::Main => self.platforms[main].clone(),
             StonePick::Alt => (**self.platforms[main].alt.as_ref().unwrap()).clone(),
         };
-        events.push(Event::Land {
-            index: snapshot.i,
-            x: snapshot.x,
-            z: snapshot.z,
-            corner: snapshot.corner,
-        });
+        events.push(Event::Land { index: snapshot.i, corner: snapshot.corner });
         let mut gained = 1;
         if snapshot.lantern {
             gained += 2;
-            self.lanterns += 1;
             events.push(Event::Lantern { x: snapshot.x, z: snapshot.z });
         }
         let mut bonus = 0;
@@ -614,9 +582,6 @@ impl Run {
             && (self.flip_z - p.z).abs() <= p.r * 0.72
             && self.lat * p.exit > 0.0;
         if !matched {
-            if self.combo > 0 {
-                events.push(Event::Break);
-            }
             self.combo = 0;
             return;
         }
@@ -624,9 +589,6 @@ impl Run {
         self.flip_valid = false;
         if dist <= PERFECT_DIST {
             self.combo += 1;
-            if self.combo > self.max_combo {
-                self.max_combo = self.combo;
-            }
             self.perfects += 1;
             events.push(Event::Perfect {
                 combo: self.combo,
@@ -636,9 +598,6 @@ impl Run {
         } else {
             if dist >= NEAR_DIST {
                 events.push(Event::Near { x: p.x, z: p.z });
-            }
-            if self.combo > 0 {
-                events.push(Event::Break);
             }
             self.combo = 0;
         }
@@ -776,29 +735,6 @@ impl Run {
                     continue;
                 }
                 return Some((main.z, main.exit));
-            }
-        }
-        None
-    }
-
-    pub fn next_corner_stone(&self, from_z: f32) -> Option<&Platform> {
-        let steer = self.riding_steer();
-        let start = (from_z.floor() as i32).max(0) as usize;
-        for i in start..self.platforms.len() {
-            let main = &self.platforms[i];
-            if steer {
-                if let Some(arm) = &main.alt {
-                    if arm.corner && arm.z >= from_z - 0.08 {
-                        return Some(arm);
-                    }
-                    continue;
-                }
-            }
-            if main.corner && main.z >= from_z - 0.08 {
-                if steer && !approx0(main.turn_from) {
-                    continue;
-                }
-                return Some(main);
             }
         }
         None
@@ -973,7 +909,6 @@ impl Run {
                 p.turn_from = -h;
             }
             if n == 2 && !gem_on_steer {
-                p.gem = true;
                 p.gem_color = color;
             }
             p.gate_to = self.gate_at_stone.get(&p.i).copied().unwrap_or(0);
@@ -993,7 +928,6 @@ impl Run {
             if n == 2 {
                 arm.corner = true;
                 arm.exit = h;
-                arm.gem = gem_on_steer;
                 if gem_on_steer {
                     arm.gem_color = color;
                 }
@@ -1070,7 +1004,7 @@ impl Run {
         if p.corner || p.choice || p.bomb || p.line_id != 0 {
             return true;
         }
-        if p.gem || p.gem_color >= 0 || p.alt.is_some() {
+        if p.gem_color >= 0 || p.alt.is_some() {
             return true;
         }
         if p.gate_to > 0 || self.gate_at_stone.contains_key(&i) {
@@ -1281,8 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn reason_code_for_the_line_stays_line() {
-        assert_eq!(Death::Line.code(), "line");
+    fn line_death_reads_hold_and_release() {
         assert_eq!(Death::Line.copy(), "Hold & Release");
     }
 }

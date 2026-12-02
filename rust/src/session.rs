@@ -82,7 +82,6 @@ pub struct Edges {
     pub down: bool,
     pub up: bool,
     pub pos: [f32; 2],
-    pub pos_ok: bool,
     pub escape: bool,
     pub bot: bool,
     pub hidden: bool,
@@ -200,7 +199,7 @@ pub struct Session {
     title_live: bool,
     gem_glint: [f32; 7],
     catches: Vec<([f32; 2], [f32; 2], usize, f32)>,
-    pub perfects_seen: i32,
+    perfects_seen: i32,
 }
 
 impl Session {
@@ -272,7 +271,7 @@ impl Session {
                 sp: 0.006 + r(7) * 0.012,
                 sc: 0.08 + r(9) * 0.14,
                 a: 0.12 + r(11) * 0.26,
-                ph: r(13) * 6.28,
+                ph: r(13) * std::f32::consts::TAU,
             });
         }
         session
@@ -316,10 +315,7 @@ impl Session {
                     self.phase = Phase::Paused;
                     cues.push(Cue::Pause);
                 }
-                Phase::Paused => {
-                    self.phase = Phase::Play;
-                    cues.push(Cue::BeginRun);
-                }
+                Phase::Paused => self.resume(&mut cues),
                 _ => {}
             }
         }
@@ -353,7 +349,6 @@ impl Session {
         }
         self.decay(dt);
         self.title_music(dt, &mut cues);
-        self.sync_mood(&mut cues);
         cues
     }
 
@@ -436,9 +431,7 @@ impl Session {
                     self.try_action(cues);
                 }
             }
-            Phase::Paused => {
-                self.phase = Phase::Play;
-            }
+            Phase::Paused => self.resume(cues),
             Phase::Over => match self.hit(pos) {
                 Some(START) => self.start_run(cues),
                 Some(HOME) => self.show_title(cues),
@@ -446,6 +439,12 @@ impl Session {
             },
             Phase::Dying => {}
         }
+    }
+
+    /// Back to the run. The cue also lifts the audio pause.
+    fn resume(&mut self, cues: &mut Vec<Cue>) {
+        self.phase = Phase::Play;
+        cues.push(Cue::BeginRun);
     }
 
     fn try_action(&mut self, cues: &mut Vec<Cue>) {
@@ -592,7 +591,6 @@ impl Session {
                     let at = self.project(x, z);
                     self.floater("CLOSE", [at[0], at[1] - 28.0], ROSE, 22);
                 }
-                Event::Break => {}
                 Event::Gem { x, z, color, fresh, set } => {
                     cues.push(Cue::Gem);
                     self.score_punch = self.score_punch.max(1.12);
@@ -612,17 +610,16 @@ impl Session {
                         self.floater("+1000", [at[0], at[1] - 78.0], GOLD, 32);
                     }
                 }
-                Event::Hop { .. } => {
+                Event::Hop => {
                     cues.push(Cue::Hop);
                     if !self.taught_jump && self.phase == Phase::Play {
                         self.taught_jump = true;
                         store_save(&self.save_now());
                     }
                 }
-                Event::Line { x, z } => {
+                Event::Line => {
                     cues.push(Cue::LineClear);
                     self.score_punch = self.score_punch.max(1.08);
-                    let _ = (x, z);
                     if !self.taught_hold && self.phase == Phase::Play {
                         self.taught_hold = true;
                         store_save(&self.save_now());
@@ -705,8 +702,6 @@ impl Session {
         cues.push(Cue::Stone { index: self.title_step, gate: 0 });
         self.title_step = (self.title_step + 1) % 16;
     }
-
-    fn sync_mood(&mut self, _cues: &mut [Cue]) {}
 
     fn decay(&mut self, dt: f32) {
         self.score_punch += (1.0 - self.score_punch) * (1.0 - (-12.0 * dt).exp());
@@ -883,7 +878,7 @@ impl Session {
     }
 
     fn ridges(&mut self, frame: &mut Frame, near: bool, tint: [f32; 4], height: f32, y: f32, parallax: f32) {
-        let tex_w = if near { 2048.0 } else { 2048.0 };
+        let tex_w = 2048.0;
         let tex_h = if near { 480.0 } else { 420.0 };
         let scale_y = height / tex_h;
         let width = tex_w * scale_y;
@@ -1648,13 +1643,10 @@ fn stamp(unix: u64) -> String {
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = (z - era * 146097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    let _ = y;
     format!("{} {}", MONTHS[(m as usize).saturating_sub(1).min(11)], d)
 }
 

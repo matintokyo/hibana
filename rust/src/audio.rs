@@ -9,7 +9,6 @@ pub enum Cue {
     Perfect { combo: i32 },
     Hop,
     LineBegin,
-    LineEnd,
     LineClear,
     Lantern,
     Gate,
@@ -21,56 +20,64 @@ pub enum Cue {
     Pause,
 }
 
-const KICK: i32 = 1;
-const HAT: i32 = 2;
-const OPEN: i32 = 4;
-const CLAP: i32 = 8;
-const RIM: i32 = 16;
-const CRASH: i32 = 32;
+/// The drum and bass score, one step per stone. Only the browser plays it,
+/// so a native build leaves it unused.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod score {
+    pub const KICK: i32 = 1;
+    pub const HAT: i32 = 2;
+    pub const OPEN: i32 = 4;
+    pub const CLAP: i32 = 8;
+    pub const RIM: i32 = 16;
+    pub const CRASH: i32 = 32;
 
-const BARS: [[i32; 16]; 7] = [
-    [1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 18, 0, 1, 0, 2, 0],
-    [3, 0, 6, 0, 3, 0, 6, 0, 3, 0, 6, 0, 3, 0, 6, 0],
-    [1, 16, 4, 0, 9, 0, 4, 16, 1, 16, 4, 0, 9, 0, 4, 16],
-    [3, 0, 18, 0, 26, 0, 3, 0, 18, 0, 19, 0, 10, 0, 18, 0],
-    [3, 2, 6, 2, 3, 2, 2, 2, 3, 2, 2, 2, 11, 2, 6, 2],
-    [1, 0, 4, 0, 9, 0, 4, 0, 1, 0, 4, 0, 9, 0, 4, 0],
-    [35, 2, 6, 2, 11, 2, 6, 2, 3, 2, 6, 2, 11, 2, 6, 2],
-];
+    pub const BARS: [[i32; 16]; 7] = [
+        [1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 18, 0, 1, 0, 2, 0],
+        [3, 0, 6, 0, 3, 0, 6, 0, 3, 0, 6, 0, 3, 0, 6, 0],
+        [1, 16, 4, 0, 9, 0, 4, 16, 1, 16, 4, 0, 9, 0, 4, 16],
+        [3, 0, 18, 0, 26, 0, 3, 0, 18, 0, 19, 0, 10, 0, 18, 0],
+        [3, 2, 6, 2, 3, 2, 2, 2, 3, 2, 2, 2, 11, 2, 6, 2],
+        [1, 0, 4, 0, 9, 0, 4, 0, 1, 0, 4, 0, 9, 0, 4, 0],
+        [35, 2, 6, 2, 11, 2, 6, 2, 3, 2, 6, 2, 11, 2, 6, 2],
+    ];
 
-const BASS: [[f32; 16]; 7] = [
-    [110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0],
-    [110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 110.0, 0.0, 165.0, 0.0],
-    [110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 110.0, 0.0, 165.0, 0.0, 196.0, 0.0, 294.0, 0.0],
-    [110.0, 0.0, 165.0, 0.0, 0.0, 0.0, 110.0, 0.0, 0.0, 0.0, 130.81, 0.0, 0.0, 0.0, 196.22, 0.0],
-    [110.0, 0.0, 165.0, 0.0, 146.83, 0.0, 220.25, 0.0, 110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0],
-    [110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 164.81, 0.0, 247.22, 0.0, 110.0, 0.0, 165.0, 0.0],
-    [110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 146.83, 0.0, 220.25, 0.0, 164.81, 0.0, 247.22, 0.0],
-];
+    pub const BASS: [[f32; 16]; 7] = [
+        [110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0],
+        [110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 110.0, 0.0, 165.0, 0.0],
+        [110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 110.0, 0.0, 165.0, 0.0, 196.0, 0.0, 294.0, 0.0],
+        [110.0, 0.0, 165.0, 0.0, 0.0, 0.0, 110.0, 0.0, 0.0, 0.0, 130.81, 0.0, 0.0, 0.0, 196.22, 0.0],
+        [110.0, 0.0, 165.0, 0.0, 146.83, 0.0, 220.25, 0.0, 110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0],
+        [110.0, 0.0, 165.0, 0.0, 110.0, 0.0, 165.0, 0.0, 164.81, 0.0, 247.22, 0.0, 110.0, 0.0, 165.0, 0.0],
+        [110.0, 0.0, 165.0, 0.0, 130.81, 0.0, 196.22, 0.0, 146.83, 0.0, 220.25, 0.0, 164.81, 0.0, 247.22, 0.0],
+    ];
 
-fn tier(gate: i32) -> usize {
-    gate.clamp(0, 6) as usize
-}
-
-fn variation(gate: i32) -> i32 {
-    if gate < 7 { 0 } else { (gate - 6) % 3 + 1 }
-}
-
-fn drums_at(step: i32, gate: i32) -> i32 {
-    let mut bits = BARS[tier(gate)][(step.rem_euclid(16)) as usize];
-    if variation(gate) == 2 && step.rem_euclid(8) == 2 {
-        bits |= CLAP;
+    pub fn tier(gate: i32) -> usize {
+        gate.clamp(0, 6) as usize
     }
-    bits
+
+    pub fn variation(gate: i32) -> i32 {
+        if gate < 7 { 0 } else { (gate - 6) % 3 + 1 }
+    }
+
+    pub fn drums_at(step: i32, gate: i32) -> i32 {
+        let mut bits = BARS[tier(gate)][(step.rem_euclid(16)) as usize];
+        if variation(gate) == 2 && step.rem_euclid(8) == 2 {
+            bits |= CLAP;
+        }
+        bits
+    }
+
+    pub fn bass_at(step: i32, gate: i32) -> f32 {
+        let mut hz = BASS[tier(gate)][(step.rem_euclid(16)) as usize];
+        if hz > 0.0 && variation(gate) == 1 {
+            hz *= 2.0;
+        }
+        hz
+    }
 }
 
-fn bass_at(step: i32, gate: i32) -> f32 {
-    let mut hz = BASS[tier(gate)][(step.rem_euclid(16)) as usize];
-    if hz > 0.0 && variation(gate) == 1 {
-        hz *= 2.0;
-    }
-    hz
-}
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
+use score::*;
 
 #[cfg(test)]
 mod tests {
@@ -245,7 +252,6 @@ impl Web {
             }
             Cue::Hop => self.tone(988.0, 0.0, 0.055, 0.07),
             Cue::LineBegin => self.start_line(),
-            Cue::LineEnd => self.stop_line(),
             Cue::LineClear => {
                 self.stop_line();
                 self.tone(740.0, 0.0, 0.16, 0.065);
