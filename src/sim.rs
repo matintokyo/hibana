@@ -52,8 +52,8 @@ pub enum Event {
     Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
     Hop,
     Line,
-    /// A lantern banked the pot: `pot` times `mult` was added to the score.
-    Bank { pot: i32, mult: i32, x: f32, z: f32 },
+    /// A lantern banked the bonus: `bonus` times `mult` was added to the score.
+    Bank { bonus: i32, mult: i32, x: f32, z: f32 },
     Gate { gate: i32, x: f32, z: f32 },
     Die { reason: Death },
 }
@@ -145,10 +145,10 @@ pub struct Run {
     pub run_time: f32,
     pub gate: i32,
     pub alive: bool,
-    /// The score: 1 for each stone, straight away, plus each pot banked at a
-    /// lantern. The pot is lost on death.
+    /// The score: 1 for each stone, straight away, plus each bonus banked at a
+    /// lantern. The bonus is lost on death.
     pub score: i32,
-    pub pot: i32,
+    pub bonus: i32,
     pub combo: i32,
     pub perfects: i32,
     pub gem_filled: [bool; GEM_KINDS],
@@ -197,7 +197,7 @@ impl Run {
             gate: 0,
             alive: true,
             score: 0,
-            pot: 0,
+            bonus: 0,
             combo: 0,
             perfects: 0,
             gem_filled: [false; GEM_KINDS],
@@ -242,7 +242,7 @@ impl Run {
         run
     }
 
-    /// The multiplier a lantern banks the pot at: the Perfects in a row.
+    /// The multiplier a lantern banks the bonus at: the Perfects in a row.
     pub fn multiplier(&self) -> i32 {
         self.combo
     }
@@ -542,9 +542,9 @@ impl Run {
         };
         events.push(Event::Land { index: snapshot.i, corner: snapshot.corner });
         self.score += 1;
-        self.pot += 1;
+        self.bonus += 1;
         if snapshot.gem_color >= 0 {
-            self.pot += GEM_SCORE;
+            self.bonus += GEM_SCORE;
             let color = snapshot.gem_color as usize;
             let fresh = color < GEM_KINDS && !self.gem_filled[color];
             if fresh {
@@ -568,9 +568,9 @@ impl Run {
         }
         if snapshot.lantern {
             let mult = self.multiplier();
-            self.score += self.pot * mult;
-            events.push(Event::Bank { pot: self.pot, mult, x: snapshot.x, z: snapshot.z });
-            self.pot = 0;
+            self.score += self.bonus * mult;
+            events.push(Event::Bank { bonus: self.bonus, mult, x: snapshot.x, z: snapshot.z });
+            self.bonus = 0;
             self.lit_z = snapshot.z;
         }
         if snapshot.gate_to > self.gate {
@@ -1238,21 +1238,21 @@ mod tests {
     }
 
     #[test]
-    fn a_lantern_banks_the_pot_times_the_multiplier() {
+    fn a_lantern_banks_the_bonus_times_the_multiplier() {
         let mut run = Run::new(3, "");
         let mut banks = 0;
         for _ in 0..(40 * 60) {
             run.bot_tick(1.0 / 60.0);
             let score_before = run.score;
-            let pot_before = run.pot;
+            let bonus_before = run.bonus;
             let events = run.step(1.0 / 60.0);
             let stones = events.iter().filter(|e| matches!(e, Event::Land { .. })).count() as i32;
             let sets = events.iter().filter(|e| matches!(e, Event::Gem { set: true, .. })).count() as i32;
             for event in &events {
-                if let Event::Bank { pot, mult, .. } = event {
-                    assert!(*pot >= pot_before);
-                    assert_eq!(run.score - score_before, stones + sets * SET_SCORE + pot * mult);
-                    assert_eq!(run.pot, 0);
+                if let Event::Bank { bonus, mult, .. } = event {
+                    assert!(*bonus >= bonus_before);
+                    assert_eq!(run.score - score_before, stones + sets * SET_SCORE + bonus * mult);
+                    assert_eq!(run.bonus, 0);
                     banks += 1;
                 }
             }
@@ -1275,11 +1275,11 @@ mod tests {
     }
 
     #[test]
-    fn falling_loses_the_pot_but_keeps_the_stones() {
+    fn falling_loses_the_bonus_but_keeps_the_stones() {
         let run = run_for("", 10.0, false);
         assert!(!run.alive);
-        assert!(run.pot > 0);
-        assert_eq!(run.score, run.pot, "the stones crossed are scored; the same stones were in the pot");
+        assert!(run.bonus > 0);
+        assert_eq!(run.score, run.bonus, "the stones crossed are scored; the same stones were in the bonus");
     }
 
     #[test]

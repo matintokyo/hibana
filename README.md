@@ -59,13 +59,13 @@ When a run ends, the result screen names the cause: Too soon, Too late, Off the 
 
 ## Scoring
 
-The score rises by 1 with every stone. Bigger points go into a **pot** first, shown under the score with the multiplier beside it.
+The score rises by 1 with every stone. Bigger points build up in the **lantern bonus**, shown under the score as BONUS with the multiplier beside it.
 
-- Every stone you cross scores 1 straight away, and adds 1 to the pot.
+- Every stone you cross scores 1 straight away, and adds 1 to the bonus.
 - A veer through the middle of a bend is a **Perfect**. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to ×0. The multiplier carries from one lantern to the next.
-- At each lantern, the pot times the multiplier is added to your score, and the pot starts again from 0. At ×0, the pot banks nothing.
-- A **gem** adds 50 to the pot. There are seven colors, shown as sockets under the pot. Collecting all seven adds 1000 straight to the score, then the set clears.
-- If the run ends between lanterns, the pot is lost, but the points for the stones you crossed stay. The result screen shows how much was lost.
+- At each lantern, the bonus times the multiplier flies into your score, and the bonus starts again from 0. At ×0, it adds nothing.
+- A **gem** adds 50 to the bonus. There are seven colors, shown as sockets under the bonus. Collecting all seven adds 1000 straight to the score, then the set clears.
+- If the run ends between lanterns, the bonus is lost, but the points for the stones you crossed stay. The result screen shows the bonus lost.
 
 The score turns gold when you pass your best.
 
@@ -81,7 +81,7 @@ The title screen's How to play shows six short cards, then three practice runs a
 
 ## Saves
 
-The best score, the ten highest scores, and which marks you have cleared are kept in the browser's local storage under `hibana`. The save is versioned; scores from before lanterns banked the pot are not kept. The native build keeps them in a `hibana.save` file in the folder it runs from.
+The best score, the ten highest scores, and which marks you have cleared are kept in the browser's local storage under `hibana`. The save is versioned; scores from before the lantern bonus are not kept. The native build keeps them in a `hibana.save` file in the folder it runs from.
 
 ## Build
 

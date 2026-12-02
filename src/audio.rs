@@ -10,7 +10,7 @@ pub enum Cue {
     Hop,
     LineBegin,
     LineClear,
-    /// A lantern banked the pot. `gained` is what reached the score.
+    /// A lantern banked the bonus. `gained` is what reached the score.
     Bank { gained: i32 },
     Gate,
     Gem,

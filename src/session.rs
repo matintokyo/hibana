@@ -29,6 +29,8 @@ const SPARK_REACH: f32 = 4.8;
 /// How bright the spark's own light is in full darkness. Near a lantern it is 1.
 const SPARK_DARK: f32 = 0.46;
 const AMBIENT: f32 = 0.17;
+/// Seconds a banked bonus takes to fly from its lantern into the score.
+const FLY_TIME: f32 = 0.6;
 const SKY_FLOOR: f32 = 0.38;
 /// The moon's radius, as a share of the screen's height.
 const MOON_RADIUS: f32 = 0.045;
@@ -96,9 +98,9 @@ const GEMS: [[f32; 4]; 7] = [
 const LESSONS: &[(&str, &str, &str)] = &[
     ("The spark", "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.", "Next"),
     ("Bends", "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.", "Next"),
-    ("The pot", "Each stone scores 1 straight away, and adds 1 to the pot, shown under the score.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
-    ("Lanterns", "A lantern stands at the end of every bar. Pass it and the pot times the multiplier is added to your score.\n\nFall before the next lantern and the pot is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
-    ("Gems and gates", "A gem adds 50 to the pot. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
+    ("Lantern bonus", "Each stone scores 1, and adds 1 to the lantern bonus, shown under the score as BONUS.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
+    ("Lanterns", "A lantern stands at the end of every bar. Pass it and the bonus times the multiplier is added to your score.\n\nFall before the next lantern and the bonus is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
+    ("Gems and gates", "A gem adds 50 to the bonus. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
     ("Rifts", "A Rift is a mine set into a stone, glowing orange. Tap on the stone before it and the spark hops over.\n\nLand on a Rift and the run ends.", "Next"),
     ("Tethers", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Release on the square.\n\nLet go early, or pass the circle without holding, and the Tether breaks.", "Practice"),
 ];
@@ -163,6 +165,14 @@ struct Mote {
     ph: f32,
 }
 
+/// A banked bonus on its way from a lantern into the score.
+#[derive(Clone, Copy)]
+struct Fly {
+    from: [f32; 2],
+    amount: i32,
+    t: f32,
+}
+
 #[derive(Clone, Copy)]
 struct Hold {
     id: i32,
@@ -208,7 +218,7 @@ pub struct Session {
     final_reason: crate::sim::Death,
     final_perfects: i32,
     final_gate: i32,
-    final_pot: i32,
+    final_bonus: i32,
     showed_new: bool,
     ignite: HashMap<i32, f32>,
     bits: Vec<Bit>,
@@ -242,6 +252,8 @@ pub struct Session {
     /// Holds on a line: line id, where the press began, and where it ended
     /// or has reached. Live while the press is still down.
     holds: Vec<Hold>,
+    /// Bonuses flying into the score. The score shown waits for them to land.
+    flies: Vec<Fly>,
 }
 
 impl Session {
@@ -276,7 +288,7 @@ impl Session {
             final_reason: crate::sim::Death::Edge,
             final_perfects: 0,
             final_gate: 1,
-            final_pot: 0,
+            final_bonus: 0,
             showed_new: false,
             ignite: HashMap::new(),
             bits: Vec::new(),
@@ -305,6 +317,7 @@ impl Session {
             light_z: 0.0,
             env: 1.0,
             holds: Vec::new(),
+            flies: Vec::new(),
         };
         session.snap();
         let mut s = 1u32;
@@ -673,15 +686,14 @@ impl Session {
                         store_save(&self.save_now());
                     }
                 }
-                Event::Bank { pot, mult, x, z } => {
-                    let gained = pot * mult;
+                Event::Bank { bonus, mult, x, z } => {
+                    let gained = bonus * mult;
                     cues.push(Cue::Bank { gained });
                     self.light_z = z;
                     let at = self.project(x, z);
                     if gained > 0 {
-                        self.score_punch = self.score_punch.max(1.3);
-                        self.flash_a = self.flash_a.max(0.10);
-                        self.floater(&format!("+{gained}"), [at[0], at[1] - 76.0], GOLD, 32);
+                        // The bonus flies up from the lantern into the score.
+                        self.flies.push(Fly { from: [at[0], at[1] - 76.0], amount: gained, t: 0.0 });
                         self.burst(at, 12, c(0xFFD0A4), 140.0);
                     } else {
                         self.floater("×0", [at[0], at[1] - 76.0], ROSE, 26);
@@ -705,7 +717,7 @@ impl Session {
                         self.final_reason = reason;
                         self.final_perfects = self.run.perfects;
                         self.final_gate = self.run.gate + 1;
-                        self.final_pot = self.run.pot;
+                        self.final_bonus = self.run.bonus;
                         self.trauma = 0.92;
                         self.flash_a = 0.62;
                         let at = self.project(self.run.px, self.run.pz);
@@ -799,6 +811,16 @@ impl Session {
             1.0
         };
         self.env += (target - self.env) * (1.0 - (-5.0 * dt).exp());
+        let mut landed = false;
+        for f in &mut self.flies {
+            f.t += dt / FLY_TIME;
+            landed |= f.t >= 1.0;
+        }
+        if landed {
+            self.flies.retain(|f| f.t < 1.0);
+            self.score_punch = self.score_punch.max(1.35);
+            self.flash_a = self.flash_a.max(0.08);
+        }
         for c in &mut self.catches {
             c.3 += dt / 0.46;
         }
@@ -830,6 +852,7 @@ impl Session {
         self.marks.clear();
         self.catches.clear();
         self.holds.clear();
+        self.flies.clear();
         self.light_z = 0.0;
         self.env = 1.0;
     }
@@ -1325,6 +1348,15 @@ impl Session {
             let col = [floater.color[0], floater.color[1], floater.color[2], a];
             self.text(&mut frame.front, &floater.text, floater.size, floater.pos[0], floater.pos[1], col, 1, 1.0);
         }
+        let flies = self.flies.clone();
+        let to = [self.view_w * 0.5, self.safe_top + 40.0];
+        for f in &flies {
+            let u = f.t.clamp(0.0, 1.0);
+            let e = u * u * (3.0 - 2.0 * u);
+            let pos = [f.from[0] + (to[0] - f.from[0]) * e, f.from[1] + (to[1] - f.from[1]) * e];
+            let a = if u < 0.85 { 1.0 } else { (1.0 - u) / 0.15 };
+            self.text(&mut frame.hud, &format!("+{}", f.amount), 32, pos[0], pos[1] - 16.0, [GOLD[0], GOLD[1], GOLD[2], a], 1, 1.0 + 0.2 * (1.0 - e));
+        }
         let catches = self.catches.clone();
         for catch in &catches {
             let u = catch.3.clamp(0.0, 1.0);
@@ -1344,7 +1376,8 @@ impl Session {
         let bottom = self.safe_bottom;
         let playing = matches!(self.phase, Phase::Play | Phase::Dying | Phase::Paused) || self.drilling();
         if playing {
-            let shown = if self.phase == Phase::Dying { self.final_score } else { self.run.score };
+            let flying: i32 = self.flies.iter().map(|f| f.amount).sum();
+            let shown = if self.phase == Phase::Dying { self.final_score } else { self.run.score - flying };
             let ahead = self.best > 0 && self.run.score > self.best && self.phase == Phase::Play;
             let col = if ahead { GOLD } else { CREAM };
             self.text(&mut frame.hud, &shown.to_string(), 64, w * 0.5, top + 8.0, col, 1, self.score_punch);
@@ -1355,7 +1388,7 @@ impl Session {
                 self.text(&mut frame.hud, &format!("BEST  {}", self.best), 16, w * 0.5, top + 108.0, [CREAM[0], CREAM[1], CREAM[2], 0.7], 1, 1.0);
             }
             let y = top + if self.best > 0 && !self.drilling() { 132.0 } else { 108.0 };
-            self.paint_pot(frame, w * 0.5, y);
+            self.paint_bonus(frame, w * 0.5, y);
             self.paint_sockets(frame, top + 156.0);
             self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
             self.paint_coach(frame);
@@ -1445,8 +1478,8 @@ impl Session {
             if self.final_perfects > 0 {
                 meta.push_str(&format!("  ·  {} perfect", self.final_perfects));
             }
-            if self.final_pot > 0 {
-                meta.push_str(&format!("  ·  {} lost", self.final_pot));
+            if self.final_bonus > 0 {
+                meta.push_str(&format!("  ·  Bonus lost: {}", self.final_bonus));
             }
             self.text(&mut frame.hud, &meta, 16, w * 0.5, y + 150.0, [CREAM[0], CREAM[1], CREAM[2], 0.75], 1, 1.0);
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
@@ -1457,18 +1490,21 @@ impl Session {
         }
     }
 
-    /// The pot still to bank, and the multiplier the next lantern banks it at.
-    fn paint_pot(&mut self, frame: &mut Frame, cx: f32, y: f32) {
-        let pot = format!("+{}", self.run.pot);
+    /// The bonus still to bank, and the multiplier the next lantern banks it at.
+    fn paint_bonus(&mut self, frame: &mut Frame, cx: f32, y: f32) {
+        let label = "BONUS";
+        let amount = format!("+{}", self.run.bonus);
         let mult = self.run.multiplier();
         let tag = format!("×{mult}");
-        let gap = 12.0;
-        let wp = self.measure(&pot, 22);
+        let gap = 10.0;
+        let wl = self.measure(label, 16);
+        let wa = self.measure(&amount, 22);
         let wm = self.measure(&tag, 22);
-        let x = cx - (wp + gap + wm) * 0.5;
-        self.text(&mut frame.hud, &pot, 22, x, y, CREAM, 0, 1.0);
+        let x = cx - (wl + gap + wa + gap + wm) * 0.5;
+        self.text(&mut frame.hud, label, 16, x, y + 4.0, [CREAM[0], CREAM[1], CREAM[2], 0.7], 0, 1.0);
+        self.text(&mut frame.hud, &amount, 22, x + wl + gap, y, CREAM, 0, 1.0);
         let col = if mult > 0 { GOLD } else { [ROSE[0], ROSE[1], ROSE[2], 0.8] };
-        self.text(&mut frame.hud, &tag, 22, x + wp + gap, y, col, 0, 1.0);
+        self.text(&mut frame.hud, &tag, 22, x + wl + gap + wa + gap, y, col, 0, 1.0);
     }
 
     fn paint_sockets(&mut self, frame: &mut Frame, y: f32) {
