@@ -229,7 +229,7 @@ def make_gem() -> Image.Image:
 
 
 def make_bomb() -> tuple[Image.Image, Image.Image]:
-    """A bomb: a mine in a precise plate of dark glass set into the stone.
+    """A Rift: a mine in a precise plate of dark glass set into the stone.
 
     At its heart, a trigger light in a glowing seam, inside a ring of angled
     warning stripes, on a low casing with bolts. Sharp fractures run out from
@@ -260,27 +260,37 @@ def make_bomb() -> tuple[Image.Image, Image.Image]:
     def ramp(x: np.ndarray, a: float, b: float) -> np.ndarray:
         return np.clip((x - a) / (b - a), 0, 1)
 
-    # Fractures: straight segments from the mine, turning sharply at nodes.
+    # Fractures: a few from the mine at uneven angles, running nearly straight
+    # and forking near their ends, plus short loose cracks near the edges.
     cracks = Image.new("L", (S, S), 0)
     d = ImageDraw.Draw(cracks)
-    for k in range(7):
-        a0 = (k + rng.uniform(-0.25, 0.25)) * 2 * math.pi / 7
-        x, y = c + math.cos(a0) * c * 0.30, c + math.sin(a0) * c * 0.30
-        width = 9
-        for seg in range(4):
-            a0 += rng.uniform(-0.45, 0.45)
-            step = c * rng.uniform(0.10, 0.16)
-            nx, ny = x + math.cos(a0) * step, y + math.sin(a0) * step
-            if (abs(nx - c) + abs(ny - c)) / c > 0.80:
-                break
+
+    def inside(px: float, py: float) -> bool:
+        return (abs(px - c) + abs(py - c)) / c < 0.80
+
+    def run(x: float, y: float, a0: float, length: float, width: int, fork: bool) -> None:
+        steps = 3
+        for i in range(steps):
+            a0 += rng.uniform(-0.18, 0.18)
+            nx = x + math.cos(a0) * length / steps
+            ny = y + math.sin(a0) * length / steps
+            if not inside(nx, ny):
+                return
             d.line([(x, y), (nx, ny)], fill=255, width=width)
-            if seg == 1:
-                bang = a0 + rng.choice([-1, 1]) * rng.uniform(0.6, 1.0)
-                bx, by = nx + math.cos(bang) * c * 0.12, ny + math.sin(bang) * c * 0.12
-                if (abs(bx - c) + abs(by - c)) / c < 0.80:
-                    d.line([(nx, ny), (bx, by)], fill=255, width=5)
             x, y = nx, ny
-            width = max(4, width - 2)
+            width = max(4, width - 1)
+        if fork:
+            for side in (-1, 1):
+                fa = a0 + side * rng.uniform(0.25, 0.45)
+                run(x, y, fa, length * rng.uniform(0.25, 0.4), max(3, width - 2), False)
+
+    for base, length in ((0.35, 0.36), (1.95, 0.28), (3.30, 0.34), (4.75, 0.24)):
+        a0 = base + rng.uniform(-0.15, 0.15)
+        run(c + math.cos(a0) * c * 0.30, c + math.sin(a0) * c * 0.30, a0, c * length, 9, True)
+    for base in (1.15, 2.65, 5.55):
+        a0 = base + rng.uniform(-0.1, 0.1)
+        x, y = c + math.cos(a0) * c * 0.58, c + math.sin(a0) * c * 0.58
+        run(x, y, a0 + math.pi / 2 + rng.uniform(-0.4, 0.4), c * rng.uniform(0.10, 0.16), 4, False)
     # Fractures stop just outside the stripes.
     crack = blur(arr(cracks), 1.2) * ramp(r, 0.29, 0.31)
 

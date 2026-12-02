@@ -99,8 +99,8 @@ const LESSONS: &[(&str, &str, &str)] = &[
     ("The pot", "Each stone adds 1 to the pot, shown under the score.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
     ("Lanterns", "A lantern stands at the end of every bar. Pass it and the pot times the multiplier is added to your score.\n\nFall before the next lantern and the pot is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
     ("Gems and gates", "A gem adds 50 to the pot. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
-    ("Bombs", "A bomb is a red seal cut into a stone. Tap on the stone before it and the spark hops over.\n\nLand on the bomb and the run ends.", "Next"),
-    ("Hold & Release", "A Hold & Release line runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Release on the square.\n\nLet go early, or pass the circle without holding, and the line breaks.", "Practice"),
+    ("Rifts", "A Rift is a mine set into a stone, glowing orange. Tap on the stone before it and the spark hops over.\n\nLand on a Rift and the run ends.", "Next"),
+    ("Tethers", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Release on the square.\n\nLet go early, or pass the circle without holding, and the Tether breaks.", "Practice"),
 ];
 
 pub struct Edges {
@@ -1092,7 +1092,7 @@ impl Session {
             self.sprite(&mut frame.back, TEX_PROPS, true, [at[0], at[1] - 2.0], [256.0 * gs, 256.0 * gs * 0.72], self.prop("glow"), col, 0.0, 0.0, 0.0);
         }
         if p.bomb {
-            // A mine set into the stone. Its magma lights itself, so it reads in the dark.
+            // A Rift: a mine set into the stone. Its magma lights itself, so it reads in the dark.
             let pulse = 0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin();
             let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
             let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.42, 0.14] };
@@ -1381,7 +1381,7 @@ impl Session {
             self.dim(frame, 0.42);
             let page = LESSONS[self.lesson.min(LESSONS.len() - 1)];
             let title = if self.lesson_done { "That's the run" } else { page.0 };
-            let body = if self.lesson_done { "You can turn, hop a bomb, and clear a Hold & Release line." } else { page.1 };
+            let body = if self.lesson_done { "You can turn, hop a Rift, and hold a Tether." } else { page.1 };
             let next = if self.lesson_done { "Done" } else { page.2 };
             self.text(&mut frame.hud, title, 32, w * 0.5, top + 16.0, CREAM, 1, 1.0);
             self.text_block(&mut frame.hud, body, 20, 32.0, top + 72.0, w - 64.0, [CREAM[0], CREAM[1], CREAM[2], 0.92]);
@@ -1402,8 +1402,8 @@ impl Session {
             } else {
                 match self.drill {
                     "turn" => "Tap when the spark is at the middle of the bend.",
-                    "bomb" => "Tap the stone before the bomb.",
-                    "line" => "Hold from the chevron. Release on the ring.",
+                    "bomb" => "Tap the stone before the Rift.",
+                    "line" => "Press on the circle and hold. Release on the square.",
                     _ => "",
                 }
             };

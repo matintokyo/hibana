@@ -37,8 +37,8 @@ impl Death {
         match self {
             Death::Early => "Too soon",
             Death::Late => "Too late",
-            Death::Bomb => "The bomb",
-            Death::Line => "Hold & Release",
+            Death::Bomb => "Into the Rift",
+            Death::Line => "Tether broke",
             Death::Edge => "Off the edge",
         }
     }
@@ -1266,7 +1266,8 @@ mod tests {
     }
 
     #[test]
-    fn line_death_reads_hold_and_release() {
-        assert_eq!(Death::Line.copy(), "Hold & Release");
+    fn deaths_read_with_the_game_names() {
+        assert_eq!(Death::Bomb.copy(), "Into the Rift");
+        assert_eq!(Death::Line.copy(), "Tether broke");
     }
 }

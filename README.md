@@ -1,6 +1,6 @@
 # Hibana
 
-A one-tap arcade game. A spark races along a chain of stones over a night sea. Tap to veer at each bend. Hop the bombs, and hold through the lines of light. Miss, and it goes out.
+A one-tap arcade game. A spark races along a chain of stones over a night sea. Tap to veer at each bend. Hop the Rifts, and hold the Tethers. Miss, and it goes out.
 
 The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one.
 
@@ -31,8 +31,8 @@ Two page options help when testing:
 
 | Input | Action |
 | --- | --- |
-| Tap, click, Space, Enter, Up, or W | Veer at a bend. Tap on the stone before a bomb to hop it. Press on a light line and hold. |
-| Release | Ends a hold. Release on the ring at the end of the line. |
+| Tap, click, Space, Enter, Up, or W | Veer at a bend. Tap on the stone before a Rift to hop it. Press on a Tether and hold. |
+| Release | Ends a hold. Release on the square at the end of the Tether. |
 | Esc, or the II button | Pause and continue. Esc also leaves How to play and High Scores. |
 
 The run also pauses when the page is hidden. Tap or press Esc to continue.
@@ -43,19 +43,19 @@ The spark always moves forward and to one side at the same speed. A tap switches
 
 **Bends.** Tap when the spark is at the middle of the bend. Too early and it falls off. Too late and it misses the turn.
 
-**Lanterns.** A lantern stands on every bar line, every 16 stones. Passing one lights it, and it lights the track around it. The farther you go from it, the darker the track gets, until only the stones near the spark are lit. Bombs and lines light themselves, so they still show in the dark.
+**Lanterns.** A lantern stands on every bar line, every 16 stones. Passing one lights it, and it lights the track around it. The farther you go from it, the darker the track gets, until only the stones near the spark are lit. Rifts and Tethers light themselves, so they still show in the dark.
 
-**Bombs.** A bomb is a red seal cut into a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
+**Rifts.** A Rift is a mine set into a straight stone: a plate of dark glass with a glowing trigger, a ring of warning stripes, and fractures glowing orange. It turns green once hopped. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
 
-**Hold & Release.** A line is cut into three straight stones: a circle on the first, a square on the last, and a channel between them, with light running from the circle to the square. Press on the circle, hold, and release on the square. The line turns green where you held. Letting go early, or passing the circle without holding, ends the run.
+**Tethers.** A Tether is cut into three straight stones: a circle on the first, a square on the last, and a channel between them, with light running from the circle to the square. Press on the circle, hold, and release on the square. The Tether turns green where you held. Letting go early, or passing the circle without holding, ends the run.
 
 **Forks.** From the 20th stone, and every 32 stones after, the path splits into two branches that meet again. One branch carries a gem. Either branch is safe.
 
-Bombs and lines appear more often at each gate, up to a limit.
+Rifts and Tethers appear more often at each gate, up to a limit.
 
-The first bend is marked **TAP**, the first bomb **JUMP**, and the first line **HOLD** and **RELEASE**. Each mark stops once you have cleared one, and that is remembered.
+The first bend is marked **TAP**, the first Rift **JUMP**, and the first Tether **HOLD** and **RELEASE**. Each mark stops once you have cleared one, and that is remembered.
 
-When a run ends, the result screen names the cause: Too soon, Too late, Off the edge, The bomb, or Hold & Release.
+When a run ends, the result screen names the cause: Too soon, Too late, Off the edge, Into the Rift, or Tether broke.
 
 ## Scoring
 
@@ -77,7 +77,7 @@ The music is the track. Every stone plays the next sixteenth of a bar of drums a
 
 ## How to play
 
-The title screen's How to play shows six short cards, then three practice runs at a slow speed: a bend, a bomb, and a line. A practice run starts over until it is passed.
+The title screen's How to play shows six short cards, then three practice runs at a slow speed: a bend, a Rift, and a Tether. A practice run starts over until it is passed.
 
 ## Saves
 
@@ -125,9 +125,9 @@ cargo test
 | `src/session.rs` | Screens, camera, effects, the HUD, How to play, and saves. |
 | `src/app.rs` | The window, input, and the frame clock. |
 | `src/audio.rs` | Drums, bass, and effects, made with Web Audio in the browser. |
-| `src/gpu.rs`, `draw.rs`, `*.wgsl` | Drawing: the sky, the sprites, and the line marks. |
+| `src/gpu.rs`, `draw.rs`, `*.wgsl` | Drawing: the sky, the sprites, and the Tether marks. |
 | `src/atlas.rs` | Packs the sprites and the type into textures while loading. |
-| `src/marks.rs` | Builds the Hold & Release marks. |
+| `src/marks.rs` | Builds the Tether marks. |
 
 ## Art
 

@@ -1,4 +1,4 @@
-//! Hold & Release marks, cut into the stone plane. The camera shader projects
+//! Tether marks, cut into the stone plane. The camera shader projects
 //! them, so a moving camera does not rebuild the mesh. The mesh is rebuilt
 //! only when the mark itself changes.
 //!

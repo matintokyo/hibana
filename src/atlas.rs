@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn every_title_and_lesson_glyph_is_packed() {
         let art = load();
-        let needed = "HIBANA Tap to veer Start How to play Scores Hold & Release The spark runs along the stones. One tap veers it. ×1";
+        let needed = "HIBANA Tap to veer Start How to play Scores Rifts Tethers The spark runs along the stones. One tap veers it. ×1";
         for size in [16u16, 20, 22, 26, 32, 48] {
             for ch in needed.chars() {
                 assert!(art.glyphs.contains_key(&(ch, size)), "missing {ch:?} at {size}");
