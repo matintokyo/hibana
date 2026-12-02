@@ -338,7 +338,7 @@ def make_bomb() -> tuple[Image.Image, Image.Image]:
     return cuts_img.resize(size, Image.Resampling.LANCZOS), glow_img.resize(size, Image.Resampling.LANCZOS)
 
 
-def make_lantern(lit: bool) -> Image.Image:
+def make_lantern(lit: bool, cap: str = "slate") -> Image.Image:
     """A modern lantern: four white boards around an open frame, a slate cap,
     a thin wooden base, and a warm light inside.
 
@@ -411,9 +411,26 @@ def make_lantern(lit: bool) -> Image.Image:
         for t in (0.32, 0.68):
             e = lerp2(p, q, t)
             quad(e, (e[0] * 0.86, e[1] * 0.86), base1, top0, edge)
-    # The slate cap, a small box on it, and a handle.
-    slab(1.08, top0, cap1, (92, 96, 104, 255), (52, 54, 60, 255), (66, 68, 76, 255))
-    slab(0.52, cap1, cap1 + 0.08, (64, 66, 74, 255), (34, 36, 40, 255), (44, 46, 52, 255))
+    # The cap, a small box on it, and a handle. The cap is slate, silver,
+    # or frosted glass, which the light inside shines through once lit.
+    if cap == "silver":
+        caps = ((206, 210, 218, 255), (138, 142, 152, 255), (168, 172, 182, 255))
+        box = ((228, 230, 236, 255), (150, 154, 164, 255), (182, 186, 196, 255))
+    elif cap == "glass":
+        if warm:
+            caps = ((255, 238, 204, 235), (236, 196, 138, 225), (248, 216, 164, 225))
+            box = ((255, 246, 224, 235), (240, 206, 150, 225), (250, 224, 178, 225))
+        else:
+            caps = ((214, 226, 238, 215), (150, 166, 186, 200), (176, 192, 210, 200))
+            box = ((226, 236, 246, 215), (160, 176, 196, 200), (186, 200, 218, 200))
+    else:
+        caps = ((92, 96, 104, 255), (52, 54, 60, 255), (66, 68, 76, 255))
+        box = ((64, 66, 74, 255), (34, 36, 40, 255), (44, 46, 52, 255))
+    slab(1.08, top0, cap1, *caps)
+    slab(0.52, cap1, cap1 + 0.08, *box)
+    if cap == "silver":
+        # A bright line where the cap's top meets its front faces.
+        d.line([P(-0.46 * 1.08, 0.0, cap1), P(0.0, -0.46 * 1.08, cap1), P(0.46 * 1.08, 0.0, cap1)], fill=(246, 248, 252, 255), width=int(1.4 * k))
     # The handle lies flat along the cap's near left edge.
     h0 = lerp2(L, F, 0.22)
     h1 = lerp2(L, F, 0.78)
