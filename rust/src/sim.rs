@@ -17,6 +17,8 @@ pub const SUBSTEP: f32 = 0.004;
 pub const FORK_LEN: i32 = 6;
 pub const FORK_GAP: i32 = 32;
 pub const FORK_FIRST: i32 = 20;
+/// A lantern stands on every bar line, so a lantern stretch is one bar.
+pub const BAR: i32 = 16;
 pub const GEM_SCORE: i32 = 50;
 pub const SET_SCORE: i32 = 1000;
 pub const GEM_KINDS: usize = 7;
@@ -50,7 +52,8 @@ pub enum Event {
     Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
     Hop,
     Line,
-    Lantern { x: f32, z: f32 },
+    /// A lantern banked the pot: `pot` times `mult` was added to the score.
+    Bank { pot: i32, mult: i32, x: f32, z: f32 },
     Gate { gate: i32, x: f32, z: f32 },
     Die { reason: Death },
 }
@@ -142,12 +145,16 @@ pub struct Run {
     pub run_time: f32,
     pub gate: i32,
     pub alive: bool,
+    /// Banked points. The pot is added at each lantern and lost on death.
     pub score: i32,
+    pub pot: i32,
     pub combo: i32,
     pub perfects: i32,
     pub gem_filled: [bool; GEM_KINDS],
     pub next_index: i32,
     pub death_reason: Death,
+    /// Where the last lantern was lit. The run starts lit.
+    pub lit_z: f32,
     pub tutorial: bool,
     pub drill_mark: i32,
     pub hopping: bool,
@@ -164,7 +171,6 @@ pub struct Run {
     left: i32,
     leg_i: i32,
     recent_short: i32,
-    corner_count: i32,
     fork_at: i32,
     leg_start: usize,
     line_serial: i32,
@@ -190,11 +196,13 @@ impl Run {
             gate: 0,
             alive: true,
             score: 0,
+            pot: 0,
             combo: 0,
             perfects: 0,
             gem_filled: [false; GEM_KINDS],
             next_index: 1,
             death_reason: Death::Edge,
+            lit_z: 0.0,
             tutorial: false,
             drill_mark: -1,
             hopping: false,
@@ -211,7 +219,6 @@ impl Run {
             left: 0,
             leg_i: 0,
             recent_short: 0,
-            corner_count: 0,
             fork_at: FORK_FIRST,
             leg_start: 0,
             line_serial: 1,
@@ -234,8 +241,9 @@ impl Run {
         run
     }
 
+    /// The multiplier a lantern banks the pot at: the Perfects in a row.
     pub fn multiplier(&self) -> i32 {
-        self.combo + 1
+        self.combo
     }
 
     pub fn gem_kinds_filled(&self) -> i32 {
@@ -532,14 +540,9 @@ impl Run {
             StonePick::Alt => (**self.platforms[main].alt.as_ref().unwrap()).clone(),
         };
         events.push(Event::Land { index: snapshot.i, corner: snapshot.corner });
-        let mut gained = 1;
-        if snapshot.lantern {
-            gained += 2;
-            events.push(Event::Lantern { x: snapshot.x, z: snapshot.z });
-        }
-        let mut bonus = 0;
+        self.pot += 1;
         if snapshot.gem_color >= 0 {
-            bonus += GEM_SCORE;
+            self.pot += GEM_SCORE;
             let color = snapshot.gem_color as usize;
             let fresh = color < GEM_KINDS && !self.gem_filled[color];
             if fresh {
@@ -547,7 +550,7 @@ impl Run {
             }
             let completed = fresh && self.gem_kinds_filled() == GEM_KINDS as i32;
             if completed {
-                bonus += SET_SCORE;
+                self.score += SET_SCORE;
                 self.gem_filled = [false; GEM_KINDS];
             }
             events.push(Event::Gem {
@@ -561,7 +564,13 @@ impl Run {
         if (snapshot.choice && self.turned_here(&snapshot)) || self.counts_as_corner(&snapshot) {
             self.score_corner(&snapshot, events);
         }
-        self.score += gained * self.multiplier() + bonus;
+        if snapshot.lantern {
+            let mult = self.multiplier();
+            self.score += self.pot * mult;
+            events.push(Event::Bank { pot: self.pot, mult, x: snapshot.x, z: snapshot.z });
+            self.pot = 0;
+            self.lit_z = snapshot.z;
+        }
         if snapshot.gate_to > self.gate {
             self.gate = snapshot.gate_to;
             self.speed = Self::speed_for(self.gate);
@@ -842,12 +851,9 @@ impl Run {
             p.exit = self.glat;
             p.corner = self.left == 1;
             p.r = radius_for(p.i);
-            if p.corner {
-                self.corner_count += 1;
-                if self.corner_count % 7 == 0 {
-                    p.lantern = true;
-                    p.r = 1.40_f32.min(p.r + 0.24);
-                }
+            if is_lantern(p.i) {
+                p.lantern = true;
+                p.r = 1.40_f32.min(p.r + 0.24);
             }
             p.gate_to = self.gate_at_stone.get(&p.i).copied().unwrap_or(0);
             let corner_i = p.i;
@@ -864,15 +870,8 @@ impl Run {
         if start < FORK_FIRST {
             return false;
         }
-        if self.gate_at_stone.contains_key(&(start - 1)) {
-            return false;
-        }
-        for k in 0..FORK_LEN {
-            if self.gate_at_stone.contains_key(&(start + k)) {
-                return false;
-            }
-        }
-        true
+        // A fork's arms never hold a lantern, and neither does the stone it splits from.
+        !(start - 1..start + FORK_LEN).any(is_lantern)
     }
 
     fn place_fork(&mut self) {
@@ -1001,7 +1000,7 @@ impl Run {
             return true;
         }
         let p = &self.platforms[i as usize];
-        if p.corner || p.choice || p.bomb || p.line_id != 0 {
+        if p.corner || p.choice || p.lantern || p.bomb || p.line_id != 0 {
             return true;
         }
         if p.gem_color >= 0 || p.alt.is_some() {
@@ -1116,6 +1115,10 @@ enum StonePick {
     Alt,
 }
 
+fn is_lantern(i: i32) -> bool {
+    i > 0 && i % BAR == 0
+}
+
 fn radius_for(idx: i32) -> f32 {
     let t = (idx as f32 / 90.0).clamp(0.0, 1.0);
     1.14 + (1.045 - 1.14) * t
@@ -1212,6 +1215,54 @@ mod tests {
         assert!(run.alive, "died {:?} at z {}", run.death_reason, run.pz);
         assert!(run.perfects > 3, "perfects {}", run.perfects);
         assert!(run.score > 10);
+    }
+
+    #[test]
+    fn a_lantern_stands_on_every_bar_line_and_every_gate() {
+        let mut run = Run::new(7, "");
+        run.ensure(400.0);
+        for p in &run.platforms {
+            assert_eq!(p.lantern, p.i > 0 && p.i % BAR == 0, "stone {}", p.i);
+            if p.gate_to > 0 {
+                assert!(p.lantern, "gate stone {} has no lantern", p.i);
+            }
+        }
+    }
+
+    #[test]
+    fn the_multiplier_starts_at_zero() {
+        let run = Run::new(1, "");
+        assert_eq!(run.multiplier(), 0);
+    }
+
+    #[test]
+    fn a_lantern_banks_the_pot_times_the_multiplier() {
+        let mut run = Run::new(3, "");
+        let mut banks = 0;
+        for _ in 0..(40 * 60) {
+            run.bot_tick(1.0 / 60.0);
+            let score_before = run.score;
+            let pot_before = run.pot;
+            for event in run.step(1.0 / 60.0) {
+                if let Event::Bank { pot, mult, .. } = event {
+                    assert!(pot >= pot_before);
+                    assert_eq!(run.score - score_before, pot * mult, "only the bank adds to the score here");
+                    assert_eq!(run.pot, 0);
+                    banks += 1;
+                }
+            }
+            assert!(run.alive, "the bot died: {:?}", run.death_reason);
+        }
+        assert!(banks >= 4, "banks {banks}");
+        assert!(run.score > 0);
+    }
+
+    #[test]
+    fn falling_loses_the_pot() {
+        let run = run_for("", 10.0, false);
+        assert!(!run.alive);
+        assert!(run.pot > 0);
+        assert_eq!(run.score, 0);
     }
 
     #[test]

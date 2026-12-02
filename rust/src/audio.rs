@@ -10,7 +10,8 @@ pub enum Cue {
     Hop,
     LineBegin,
     LineClear,
-    Lantern,
+    /// A lantern banked the pot. `gained` is what reached the score.
+    Bank { gained: i32 },
     Gate,
     Gem,
     GemSet,
@@ -257,9 +258,14 @@ impl Web {
                 self.tone(740.0, 0.0, 0.16, 0.065);
                 self.tone(1174.0, 0.0, 0.18, 0.04);
             }
-            Cue::Lantern => {
-                self.tone(392.0, 0.0, 0.20, 0.08);
-                self.tone(784.0, 0.0, 0.16, 0.05);
+            Cue::Bank { gained } => {
+                if gained > 0 {
+                    self.tone(392.0, 0.0, 0.20, 0.08);
+                    self.tone(784.0, 0.0, 0.16, 0.05);
+                    self.tone(1046.0, 0.06, 0.22, 0.05);
+                } else {
+                    self.tone(196.0, 0.0, 0.26, 0.07);
+                }
             }
             Cue::Gate => {
                 self.tone(494.0, 0.0, 0.12, 0.09);

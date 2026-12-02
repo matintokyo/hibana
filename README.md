@@ -43,9 +43,11 @@ The spark always moves forward and to one side at the same speed. A tap switches
 
 **Bends.** Tap when the spark is at the middle of the bend. Too early and it falls off. Too late and it misses the turn.
 
-**Bombs.** A bomb is a red seal on a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
+**Lanterns.** A lantern stands on every bar line, every 16 stones. Passing one lights it, and it lights the track around it. The farther you go from it, the darker the track gets, until only the stones near the spark are lit. Bombs and lines light themselves, so they still show in the dark.
 
-**Hold & Release.** A light line is cut into three straight stones: a chevron, a shaft, and a ring. Press on the chevron, hold through the shaft, and release on the ring. Letting go early, or passing the chevron without holding, ends the run.
+**Bombs.** A bomb is a red seal cut into a straight stone. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
+
+**Hold & Release.** A line is cut into three straight stones: a circle on the first, a square on the last, and a channel between them, with light running from the circle to the square. Press on the circle, hold, and release on the square. The line turns green where you held. Letting go early, or passing the circle without holding, ends the run.
 
 **Forks.** From the 20th stone, and every 32 stones after, the path splits into two branches that meet again. One branch carries a gem. Either branch is safe.
 
@@ -57,17 +59,19 @@ When a run ends, the result screen names the cause: Too soon, Too late, Off the 
 
 ## Scoring
 
-- Every stone you cross scores 1 times your multiplier. The run starts at ×1.
-- A veer through the middle of a bend is a **Perfect**. Each Perfect in a row adds 1 to the multiplier, which is shown under the score. A bend taken off center sets it back to ×1.
-- Every seventh bend is a **lantern**: a wider stone that scores 3 times the multiplier instead of 1.
-- A **gem** scores 50, and that 50 is not multiplied. There are seven colors, shown as sockets under the score. Collecting all seven scores 1000 more, then the set clears.
-- A gate makes the track faster. It does not add points.
+Points go into a **pot** first, shown under the score with the multiplier beside it.
+
+- Every stone you cross adds 1 to the pot.
+- A veer through the middle of a bend is a **Perfect**. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to ×0. The multiplier carries from one lantern to the next.
+- At each lantern, the pot times the multiplier is added to your score, and the pot starts again from 0. At ×0, the pot banks nothing.
+- A **gem** adds 50 to the pot. There are seven colors, shown as sockets under the pot. Collecting all seven adds 1000 straight to the score, then the set clears.
+- If the run ends between lanterns, the pot is lost. The result screen shows how much.
 
 The score turns gold when you pass your best.
 
 ## Gates
 
-Speed stays flat within a gate and steps up when you pass through the next one, from 2.22 to 5.15 stones a second over the first seven gates. Each gate is an arch over a stone, and the number on the arch is the gate you enter by passing through it.
+Speed stays flat within a gate and steps up when you pass through the next one, from 2.22 to 5.15 stones a second over the first seven gates. Each gate is an arch over a stone, with a lantern hanging under the number. The number is the gate you enter by passing through it. Gates sit on bar lines, so every gate is also a lantern.
 
 The music is the track. Every stone plays the next sixteenth of a bar of drums and bass, so the tempo rises with the speed. A gate lasts a whole number of bars and ends on a downbeat: 1 bar, then 2, 4, 6, 8, 12, and 16. Later gates stay at 16. The colors change at every gate and repeat every four.
 
@@ -77,7 +81,7 @@ The title screen's How to play shows six short cards, then three practice runs a
 
 ## Saves
 
-The best score, the ten highest scores, and which marks you have cleared are kept in the browser's local storage under `hibana`. The native build keeps them in a `hibana.save` file in the folder it runs from.
+The best score, the ten highest scores, and which marks you have cleared are kept in the browser's local storage under `hibana`. The save is versioned; scores from before lanterns banked the pot are not kept. The native build keeps them in a `hibana.save` file in the folder it runs from.
 
 ## Build
 

@@ -42,19 +42,44 @@ fn hash(p: vec2<f32>) -> f32 {
     return fract((q.x + q.y) * q.z);
 }
 
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash(i);
+    let b = hash(i + vec2<f32>(1.0, 0.0));
+    let c = hash(i + vec2<f32>(0.0, 1.0));
+    let d = hash(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm(p: vec2<f32>) -> f32 {
+    return 0.5 * noise(p) + 0.3 * noise(p * 2.1 + vec2<f32>(5.2, 1.3)) + 0.2 * noise(p * 4.3 + vec2<f32>(1.7, 9.2));
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let t = smoothstep(0.0, 0.9, uv.y);
     var col = mix(sky.top.rgb, sky.bottom.rgb, t);
+    // Measure in screen heights, so the moon stays round on any screen.
     var m = uv - sky.moon_center;
-    let aspect = sky.resolution.y / max(sky.resolution.x, 1.0);
-    m.x = m.x * aspect;
+    m.x = m.x * sky.resolution.x / max(sky.resolution.y, 1.0);
     let md = length(m);
-    let halo = smoothstep(sky.moon_radius * 8.0, sky.moon_radius, md);
-    col = col + sky.glow.rgb * halo * 0.50;
-    let disc = smoothstep(sky.moon_radius, sky.moon_radius * 0.72, md);
-    col = mix(col, sky.moon.rgb, disc * 0.95);
+    let halo = smoothstep(sky.moon_radius * 5.0, sky.moon_radius, md);
+    col = col + sky.glow.rgb * halo * halo * 0.40;
+    let disc = smoothstep(sky.moon_radius, sky.moon_radius * 0.94, md);
+    if (disc > 0.0) {
+        let p = m / sky.moon_radius;
+        // Darker toward the rim, and darker seas across the face.
+        let limb = sqrt(max(1.0 - dot(p, p), 0.0));
+        let seas = fbm(p * 1.5 + vec2<f32>(3.1, 7.4));
+        let pits = fbm(p * 6.0 + vec2<f32>(11.0, 2.0));
+        var face = 0.80 + 0.20 * limb;
+        face = face * (1.0 - 0.24 * smoothstep(0.38, 0.72, seas));
+        face = face * (0.95 + 0.07 * pits);
+        col = mix(col, sky.moon.rgb * face, disc * 0.97);
+    }
     if (uv.y < 0.52) {
         let grid = uv * vec2<f32>(48.0, 86.0);
         let cell = floor(grid);

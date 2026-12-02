@@ -15,6 +15,15 @@ const CREAM: [f32; 4] = [0.965, 0.945, 0.906, 1.0];
 const GOLD: [f32; 4] = [0.941, 0.839, 0.612, 1.0];
 const ROSE: [f32; 4] = [1.0, 0.690, 0.537, 1.0];
 
+/// Light on the track, in stones. A lantern lights fully to `LANTERN_FULL` and
+/// fades out by `LANTERN_REACH`, so the stretch before the next lantern is dark.
+/// The spark always lights the stones right around it, so the next bend can be read.
+const LANTERN_FULL: f32 = 5.0;
+const LANTERN_REACH: f32 = 12.0;
+const SPARK_FULL: f32 = 2.6;
+const SPARK_REACH: f32 = 4.8;
+const AMBIENT: f32 = 0.10;
+
 const START: u8 = 1;
 const HOW: u8 = 2;
 const SCORES: u8 = 3;
@@ -72,10 +81,11 @@ const GEMS: [[f32; 4]; 7] = [
 const LESSONS: &[(&str, &str, &str)] = &[
     ("The spark", "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.", "Next"),
     ("Bends", "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.", "Next"),
-    ("Score", "Each stone scores 1 times your multiplier. The multiplier starts at x1.\n\nA Perfect is a tap at the middle of a bend. It adds 1 to the multiplier.\n\nA tap too early or too late sets the multiplier back to x1.", "Next"),
-    ("Bonuses", "A lantern bend scores 3 times the multiplier. A gem scores 50, and that 50 is not multiplied. All seven colors score 1000 more, then the set clears.\n\nA gate makes the track faster. It does not add points.", "Next"),
-    ("Bombs", "A red seal is a bomb. Tap on the stone before it and the spark hops over.\n\nLand on the bomb and the run ends.", "Next"),
-    ("Hold & Release", "A Hold & Release line is a chevron, a shaft, and a ring, cut into three stones.\n\nPress on the chevron and keep holding through the shaft. Release on the ring.\n\nLet go early, or pass the chevron without holding, and the line breaks.", "Practice"),
+    ("The pot", "Each stone adds 1 to the pot, shown under the score.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
+    ("Lanterns", "A lantern stands at the end of every bar. Pass it and the pot times the multiplier is added to your score.\n\nFall before the next lantern and the pot is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
+    ("Gems and gates", "A gem adds 50 to the pot. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
+    ("Bombs", "A bomb is a red seal cut into a stone. Tap on the stone before it and the spark hops over.\n\nLand on the bomb and the run ends.", "Next"),
+    ("Hold & Release", "A Hold & Release line runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Release on the square.\n\nLet go early, or pass the circle without holding, and the line breaks.", "Practice"),
 ];
 
 pub struct Edges {
@@ -138,6 +148,14 @@ struct Mote {
     ph: f32,
 }
 
+#[derive(Clone, Copy)]
+struct Hold {
+    id: i32,
+    from: f32,
+    to: f32,
+    live: bool,
+}
+
 struct Save {
     best: i32,
     taught: bool,
@@ -175,6 +193,7 @@ pub struct Session {
     final_reason: crate::sim::Death,
     final_perfects: i32,
     final_gate: i32,
+    final_pot: i32,
     showed_new: bool,
     ignite: HashMap<i32, f32>,
     bits: Vec<Bit>,
@@ -184,7 +203,8 @@ pub struct Session {
     trail_clock: f32,
     trail_a: f32,
     motes: Vec<Mote>,
-    marks: Vec<(u64, Vec<PlaneVert>)>,
+    /// Hold-mark meshes, kept until the line, its hold, or its fade changes.
+    marks: Vec<((i32, i32, i32, i32), Vec<PlaneVert>)>,
     buttons: Vec<Btn>,
     glyphs: HashMap<(char, u16), Glyph>,
     heights: HashMap<u16, f32>,
@@ -200,6 +220,14 @@ pub struct Session {
     gem_glint: [f32; 7],
     catches: Vec<([f32; 2], [f32; 2], usize, f32)>,
     perfects_seen: i32,
+    /// The lantern lighting the track now, the one before it, and how far
+    /// the newest light has spread (0 when just lit, 1 when full).
+    light_z: f32,
+    light_prev_z: f32,
+    light_up: f32,
+    /// Holds on a line: line id, where the press began, and where it ended
+    /// or has reached. Live while the press is still down.
+    holds: Vec<Hold>,
 }
 
 impl Session {
@@ -234,6 +262,7 @@ impl Session {
             final_reason: crate::sim::Death::Edge,
             final_perfects: 0,
             final_gate: 1,
+            final_pot: 0,
             showed_new: false,
             ignite: HashMap::new(),
             bits: Vec::new(),
@@ -259,6 +288,10 @@ impl Session {
             gem_glint: [0.0; 7],
             catches: Vec::new(),
             perfects_seen: 0,
+            light_z: 0.0,
+            light_prev_z: 0.0,
+            light_up: 1.0,
+            holds: Vec::new(),
         };
         session.snap();
         let mut s = 1u32;
@@ -334,6 +367,7 @@ impl Session {
             }
             let events = self.run.step(dt);
             self.consume(events, &mut cues);
+            self.track_holds();
             self.trace(dt);
             if self.drilling() {
                 self.advance_drill(dt, &mut cues);
@@ -365,9 +399,9 @@ impl Session {
             pix: [PIX_X, PIX_Z],
             anchor,
             shake: self.shake,
-            zoom_pad: [self.cam_zoom, 0.0],
+            zoom_pad: [self.cam_zoom, self.time],
         };
-        let drift = 0.86 + (self.time * 0.05).sin() * 0.008;
+        let drift = 0.16 + (self.time * 0.05).sin() * 0.008;
         frame.sky = Sky {
             resolution: [w, h],
             time: self.time,
@@ -376,8 +410,8 @@ impl Session {
             bottom: act.bottom,
             moon: act.moon,
             glow: act.glow,
-            moon_center: [drift, 0.072],
-            moon_radius: 0.019,
+            moon_center: [drift, 0.10],
+            moon_radius: 0.028,
             grain: 0.008,
         };
         frame.act = (self.run.gate.rem_euclid(4)) as usize;
@@ -582,7 +616,7 @@ impl Session {
                     self.trauma = self.trauma.max(0.16);
                     self.flash_a = self.flash_a.max(0.06);
                     let at = self.project(x, z);
-                    self.floater("PERFECT", [at[0], at[1] - 34.0], GOLD, 26);
+                    self.floater(&format!("PERFECT  ×{combo}"), [at[0], at[1] - 34.0], GOLD, 26);
                     self.burst(at, 8, GOLD, 110.0);
                     self.waves.push((at, 0.36, GOLD));
                 }
@@ -625,18 +659,29 @@ impl Session {
                         store_save(&self.save_now());
                     }
                 }
-                Event::Lantern { x, z } => {
-                    cues.push(Cue::Lantern);
-                    self.score_punch = self.score_punch.max(1.14);
+                Event::Bank { pot, mult, x, z } => {
+                    let gained = pot * mult;
+                    cues.push(Cue::Bank { gained });
+                    self.light_prev_z = self.light_z;
+                    self.light_z = z;
+                    self.light_up = 0.0;
                     let at = self.project(x, z);
-                    self.floater("+2", [at[0], at[1] - 18.0], GOLD, 22);
+                    if gained > 0 {
+                        self.score_punch = self.score_punch.max(1.3);
+                        self.flash_a = self.flash_a.max(0.10);
+                        self.floater(&format!("+{gained}"), [at[0], at[1] - 76.0], GOLD, 32);
+                        self.burst(at, 12, c(0xFFD0A4), 140.0);
+                    } else {
+                        self.floater("×0", [at[0], at[1] - 76.0], ROSE, 26);
+                    }
+                    self.waves.push((at, 0.36, c(0xFFD0A4)));
                 }
                 Event::Gate { gate, x, z } => {
                     cues.push(Cue::Gate);
                     self.flash_a = self.flash_a.max(0.14);
                     self.score_punch = self.score_punch.max(1.1);
                     let at = self.project(x, z);
-                    self.floater(&format!("GATE {gate}"), [at[0], at[1] - 78.0], act_of(self.run.gate).edge, 26);
+                    self.floater(&format!("GATE {gate}"), [at[0], at[1] - 120.0], act_of(self.run.gate).edge, 26);
                 }
                 Event::Die { reason } => {
                     if self.drilling() {
@@ -648,6 +693,7 @@ impl Session {
                         self.final_reason = reason;
                         self.final_perfects = self.run.perfects;
                         self.final_gate = self.run.gate + 1;
+                        self.final_pot = self.run.pot;
                         self.trauma = 0.92;
                         self.flash_a = 0.62;
                         let at = self.project(self.run.px, self.run.pz);
@@ -735,6 +781,7 @@ impl Session {
             f.pos[1] -= 42.0 * dt;
         }
         self.floaters.retain(|f| f.life > 0.0);
+        self.light_up = (self.light_up + dt * 2.2).min(1.0);
         for c in &mut self.catches {
             c.3 += dt / 0.46;
         }
@@ -765,6 +812,47 @@ impl Session {
         self.trail.clear();
         self.marks.clear();
         self.catches.clear();
+        self.holds.clear();
+        self.light_z = 0.0;
+        self.light_prev_z = 0.0;
+        self.light_up = 1.0;
+    }
+
+    /// Follows each press on a line until it is let go.
+    fn track_holds(&mut self) {
+        let holding = self.run.holding && self.run.alive;
+        let z = self.run.pz;
+        let id = self.run.line_hold;
+        if id != 0 && holding && !self.holds.iter().any(|h| h.id == id) {
+            self.holds.push(Hold { id, from: z, to: z, live: true });
+        }
+        for hold in &mut self.holds {
+            if !hold.live {
+                continue;
+            }
+            hold.to = hold.to.max(z);
+            if !holding {
+                hold.live = false;
+            }
+        }
+    }
+
+    /// Whether the run is lit by lanterns. Menus and practice stay fully lit.
+    fn dark(&self) -> bool {
+        matches!(self.phase, Phase::Play | Phase::Paused | Phase::Dying)
+    }
+
+    /// How lit a point on the track is, from `AMBIENT` to 1.
+    fn light_at(&self, x: f32, z: f32) -> f32 {
+        if !self.dark() {
+            return 1.0;
+        }
+        let lantern = |lz: f32| 1.0 - smooth(LANTERN_FULL, LANTERN_REACH, (z - lz).abs());
+        let newest = lantern(self.light_z) * self.light_up;
+        let before = lantern(self.light_prev_z);
+        let d = ((x - self.run.px).powi(2) + (z - self.run.pz).powi(2)).sqrt();
+        let spark = 1.0 - smooth(SPARK_FULL, SPARK_REACH, d);
+        AMBIENT.max(newest).max(before).max(spark)
     }
 
     fn snap(&mut self) {
@@ -935,73 +1023,78 @@ impl Session {
             if fade < 0.02 {
                 continue;
             }
+            let light = self.light_at(draw.x, draw.z);
             let hot = self.ignite.get(&draw.i).copied().unwrap_or(0.0);
             let pop = 1.0 + 0.075 * hot;
             let s = 0.25 * draw.r * self.cam_zoom * pop;
-            let tw = 512.0 * s;
-            let th = 320.0 * s;
-            self.sprite(&mut frame.back, TEX_PROPS, false, [at[0], at[1] + 16.0 * self.cam_zoom], [tw * 1.25, th * 0.62], self.prop("shadow"), [0.0, 0.0, 0.0, 0.40 * fade], 0.0, 0.0, 0.0);
-            let quiet = if draw.line_id != 0 { 1.0 } else { 0.0 };
-            let mode = if draw.line_id != 0 { 1.0 } else { 0.0 };
-            self.sprite(&mut frame.back, TEX_TILE, false, at, [tw, th], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, fade], 0.0, quiet, mode);
-            self.paint_stone_extras(frame, act, &draw, at, ahead, fade, hot);
+            let size = [512.0 * s, 320.0 * s];
+            self.sprite(&mut frame.back, TEX_PROPS, false, [at[0], at[1] + 16.0 * self.cam_zoom], [size[0] * 1.25, size[1] * 0.62], self.prop("shadow"), [0.0, 0.0, 0.0, 0.40 * fade * light], 0.0, 0.0, 0.0);
+            // A line stone is darker and settled, so its mark carries it.
+            let line = draw.line_id != 0;
+            let shade = if line { light * 0.72 } else { light };
+            let quiet = if line { 1.0 } else { 0.0 };
+            self.sprite(&mut frame.back, TEX_TILE, false, at, size, [0.0, 0.0, 1.0, 1.0], [shade, shade, shade, fade], 0.0, quiet, quiet);
+            self.paint_stone_extras(frame, act, &draw, at, size, ahead, fade, hot, light);
         }
     }
 
-    fn paint_stone_extras(&mut self, frame: &mut Frame, act: &Act, p: &StoneDraw, at: [f32; 2], ahead: f32, fade: f32, hot: f32) {
-        let mut telegraph: f32 = 0.0;
-        if p.lantern {
-            telegraph = telegraph.max(0.55 + 0.25 * (self.time * 3.2).sin());
-        }
-        let bomb_live = p.bomb && p.i >= self.run.next_index;
-        let bomb_done = p.bomb && p.i < self.run.next_index;
-        if bomb_live {
-            telegraph = telegraph.max(0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin());
-        } else if bomb_done {
-            telegraph = telegraph.max(0.62 + 0.16 * (self.time * 3.4 + p.i as f32).sin());
-        }
-        let mut edge = act.edge;
-        if p.lantern {
-            edge = c(0xFFD0A4);
-        }
-        if bomb_live {
-            edge = c(0xFF3B2A);
-        } else if bomb_done {
-            edge = c(0x3DDC7A);
-        }
-        let mut glow_a = (telegraph + hot * 0.85).clamp(0.0, 1.0) * fade;
-        if bomb_live && ahead > 0.0 {
-            glow_a = glow_a.max(telegraph * self.sky_band(at[1]));
-        }
-        if glow_a > 0.04 {
-            let mut gs = 0.62;
-            if p.lantern { gs = 0.85; }
-            if bomb_live { gs = 0.95; } else if bomb_done { gs = 0.9; }
-            gs *= self.cam_zoom * (1.0 + hot * 0.25);
-            let col = [edge[0], edge[1], edge[2], glow_a];
+    fn paint_stone_extras(&mut self, frame: &mut Frame, act: &Act, p: &StoneDraw, at: [f32; 2], size: [f32; 2], ahead: f32, fade: f32, hot: f32, light: f32) {
+        let passed = p.i < self.run.next_index;
+        if hot > 0.02 {
+            let gs = 0.62 * self.cam_zoom * (1.0 + hot * 0.25);
+            let col = [act.edge[0], act.edge[1], act.edge[2], (hot * 0.85).min(1.0) * fade];
             self.sprite(&mut frame.back, TEX_PROPS, true, [at[0], at[1] - 2.0], [256.0 * gs, 256.0 * gs * 0.72], self.prop("glow"), col, 0.0, 0.0, 0.0);
         }
-        if p.gem_color >= 0 && p.i >= self.run.next_index {
+        if p.bomb {
+            // The seal is cut into the stone and lights itself, so it reads in the dark.
+            let pulse = 0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin();
+            let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
+            let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.26, 0.16] };
+            let lit = light.max(0.6);
+            let seal = self.prop("bomb_seal");
+            self.sprite(&mut frame.back, TEX_PROPS, false, at, size, seal, [tint[0] * lit, tint[1] * lit, tint[2] * lit, bomb_fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, at, size, seal, [tint[0] * 0.55 * pulse, tint[1] * 0.55 * pulse, tint[2] * 0.55 * pulse, bomb_fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, at, [size[0] * 1.15, size[1] * 1.15], self.prop("glow"), [tint[0], tint[1], tint[2], 0.30 * pulse * bomb_fade], 0.0, 0.0, 0.0);
+        }
+        if p.gem_color >= 0 && !passed {
             let tint = GEMS[p.gem_color.clamp(0, 6) as usize];
             let bob = (self.time * 2.6 + p.i as f32).sin() * 2.6;
             let gem_at = [at[0], at[1] - 30.0 * self.cam_zoom + bob];
             let gem_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
+            let shine = light.max(0.4);
             let gscl = 0.40 * self.cam_zoom;
             let rot = (self.time * 0.7 + p.i as f32).sin() * 0.12;
-            self.sprite(&mut frame.back, TEX_PROPS, true, gem_at, [256.0 * 0.72 * self.cam_zoom, 256.0 * 0.72 * self.cam_zoom], self.prop("glow"), [tint[0], tint[1], tint[2], 0.62 * gem_fade], 0.0, 0.0, 0.0);
-            self.sprite(&mut frame.back, TEX_PROPS, false, gem_at, [192.0 * gscl, 192.0 * gscl], self.prop("gem"), [tint[0], tint[1], tint[2], gem_fade], rot, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, gem_at, [256.0 * 0.72 * self.cam_zoom, 256.0 * 0.72 * self.cam_zoom], self.prop("glow"), [tint[0], tint[1], tint[2], 0.62 * gem_fade * shine], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, false, gem_at, [192.0 * gscl, 192.0 * gscl], self.prop("gem"), [tint[0] * shine, tint[1] * shine, tint[2] * shine, gem_fade], rot, 0.0, 0.0);
         }
-        if p.bomb {
-            let pulse = 0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin();
-            let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
-            let name = if bomb_done { "bomb_clear" } else { "bomb" };
-            let sc = 0.52 * self.cam_zoom;
-            if bomb_done {
-                self.sprite(&mut frame.back, TEX_PROPS, true, [at[0], at[1] - 2.0], [256.0 * 1.75 * self.cam_zoom * pulse, 256.0 * 1.3 * self.cam_zoom * pulse], self.prop("glow"), [0.15, 1.0, 0.35, bomb_fade], 0.0, 0.0, 0.0);
-            } else {
-                self.sprite(&mut frame.back, TEX_PROPS, true, [at[0], at[1] - 2.0], [256.0 * 1.55 * self.cam_zoom * pulse, 256.0 * 1.15 * self.cam_zoom * pulse], self.prop("glow"), [1.0, 0.16, 0.05, bomb_fade], 0.0, 0.0, 0.0);
+        if p.lantern && p.gate_to <= 0 {
+            self.paint_lantern(frame, p.i, [at[0], at[1] - 62.0 * self.cam_zoom], fade, None);
+        }
+    }
+
+    /// A paper lantern, dark until the spark passes it. `cord_from` hangs it
+    /// from a screen height, as under a gate's arch.
+    fn paint_lantern(&mut self, frame: &mut Frame, i: i32, center: [f32; 2], fade: f32, cord_from: Option<f32>) {
+        let zoom = self.cam_zoom;
+        let lit = i < self.run.next_index;
+        let swing = (self.time * 1.8 + i as f32).sin();
+        let pos = [center[0] + swing * 1.2 * zoom, center[1] + swing.abs() * 0.6 * zoom];
+        let size = [160.0 * 0.40 * zoom, 224.0 * 0.40 * zoom];
+        if let Some(y0) = cord_from {
+            let y1 = pos[1] - size[1] * 0.45;
+            if y1 > y0 {
+                self.sprite(&mut frame.back, TEX_PROPS, false, [(center[0] + pos[0]) * 0.5, (y0 + y1) * 0.5], [2.0 * zoom, y1 - y0], self.prop("white"), [0.13, 0.07, 0.06, fade], 0.0, 0.0, 0.0);
             }
-            self.sprite(&mut frame.back, TEX_PROPS, false, at, [192.0 * sc, 192.0 * sc], self.prop(name), [1.0, 1.0, 1.0, bomb_fade], 0.0, 0.0, 0.0);
+        }
+        if lit {
+            let flicker = 0.9 + 0.1 * (self.time * 9.0 + i as f32).sin();
+            let g = 256.0 * 0.95 * zoom;
+            self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [1.0, 0.62, 0.30, 0.75 * fade * flicker], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern"), [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
+        } else {
+            let g = 256.0 * 0.6 * zoom;
+            self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [1.0, 0.45, 0.20, 0.16 * fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern"), [0.34, 0.27, 0.26, fade], 0.0, 0.0, 0.0);
         }
     }
 
@@ -1035,10 +1128,15 @@ impl Session {
             if fade < 0.02 {
                 continue;
             }
+            let shade = self.light_at(x, z).max(0.35);
             let sc = 0.295 * r * self.cam_zoom;
-            self.sprite(&mut frame.back, TEX_ARCH, false, [at[0], at[1] - 88.0 * sc], [880.0 * sc, 720.0 * sc], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_ARCH, false, [at[0], at[1] - 88.0 * sc], [880.0 * sc, 720.0 * sc], [0.0, 0.0, 1.0, 1.0], [shade, shade, shade, fade], 0.0, 0.0, 0.0);
             let number_at = [at[0], at[1] + (252.0 - 448.0) * sc];
             self.text(&mut frame.back, &format!("{}", gate_to + 1), 20, number_at[0], number_at[1] - 12.0, [CREAM[0], CREAM[1], CREAM[2], fade], 1, 1.0);
+            // A gate is a lantern too. It hangs under the number.
+            let cord = number_at[1] + 12.0;
+            let hang = [at[0], cord + 6.0 * self.cam_zoom + 224.0 * 0.40 * self.cam_zoom * 0.5];
+            self.paint_lantern(frame, i, hang, fade, Some(cord));
             shown += 1;
         }
     }
@@ -1065,32 +1163,29 @@ impl Session {
             }
             let (Some(a), Some(b), Some(c)) = (slots[0], slots[1], slots[2]) else { continue };
             let zs = [self.run.platforms[a].z, self.run.platforms[b].z, self.run.platforms[c].z];
-            let end_i = self.run.platforms[c].i;
-            let pz = self.run.pz;
-            let next = self.run.next_index;
-            let held = self.run.line_hold == id;
             let mut fade = 0.0;
             for z in zs {
-                fade += self.distance_fade(z - pz);
+                fade += self.distance_fade(z - self.run.pz);
             }
             fade /= 3.0;
             if fade < 0.05 {
                 continue;
             }
-            let cleared = end_i < next;
-            let stamp = ((id as u64) << 16) | ((held as u64) << 8) | ((cleared as u64) << 4) | (fade * 40.0).round() as u64;
-            if slot < self.marks.len() && self.marks[slot].0 == stamp {
+            let hold = self.holds.iter().rev().find(|h| h.id == id).map(|h| (h.from, h.to));
+            let q = |v: f32| (v * 50.0).round() as i32;
+            let key = (id, hold.map(|h| q(h.0)).unwrap_or(-1), hold.map(|h| q(h.1)).unwrap_or(-1), (fade * 40.0).round() as i32);
+            if slot < self.marks.len() && self.marks[slot].0 == key {
                 frame.plane.extend_from_slice(&self.marks[slot].1);
             } else {
                 let mesh = {
-                let refs = [&self.run.platforms[a], &self.run.platforms[b], &self.run.platforms[c]];
-                marks::paint(refs, fade, held, cleared)
-            };
+                    let refs = [&self.run.platforms[a], &self.run.platforms[b], &self.run.platforms[c]];
+                    marks::paint(refs, fade, hold)
+                };
                 frame.plane.extend_from_slice(&mesh);
                 if slot < self.marks.len() {
-                    self.marks[slot] = (stamp, mesh);
+                    self.marks[slot] = (key, mesh);
                 } else {
-                    self.marks.push((stamp, mesh));
+                    self.marks.push((key, mesh));
                 }
             }
             slot += 1;
@@ -1211,10 +1306,8 @@ impl Session {
             if self.best > 0 && !self.drilling() {
                 self.text(&mut frame.hud, &format!("BEST  {}", self.best), 16, w * 0.5, top + 108.0, [CREAM[0], CREAM[1], CREAM[2], 0.7], 1, 1.0);
             }
-            if self.run.multiplier() > 1 && playing {
-                let y = top + if self.best > 0 { 132.0 } else { 108.0 };
-                self.text(&mut frame.hud, &format!("×{}", self.run.multiplier()), 22, w * 0.5, y, GOLD, 1, 1.0);
-            }
+            let y = top + if self.best > 0 && !self.drilling() { 132.0 } else { 108.0 };
+            self.paint_pot(frame, w * 0.5, y);
             self.paint_sockets(frame, top + 156.0);
             self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
             self.paint_coach(frame);
@@ -1304,6 +1397,9 @@ impl Session {
             if self.final_perfects > 0 {
                 meta.push_str(&format!("  ·  {} perfect", self.final_perfects));
             }
+            if self.final_pot > 0 {
+                meta.push_str(&format!("  ·  {} lost", self.final_pot));
+            }
             self.text(&mut frame.hud, &meta, 16, w * 0.5, y + 150.0, [CREAM[0], CREAM[1], CREAM[2], 0.75], 1, 1.0);
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
             self.button(frame, HOME, "Home", x, by + 66.0, bw, 52.0, false);
@@ -1311,6 +1407,20 @@ impl Session {
         if self.flash_a > 0.01 {
             self.sprite(&mut frame.hud, TEX_PROPS, false, [w * 0.5, h * 0.5], [w + 4.0, h + 4.0], self.prop("white"), [1.0, 0.96, 0.92, self.flash_a], 0.0, 0.0, 0.0);
         }
+    }
+
+    /// The pot still to bank, and the multiplier the next lantern banks it at.
+    fn paint_pot(&mut self, frame: &mut Frame, cx: f32, y: f32) {
+        let pot = format!("+{}", self.run.pot);
+        let mult = self.run.multiplier();
+        let tag = format!("×{mult}");
+        let gap = 12.0;
+        let wp = self.measure(&pot, 22);
+        let wm = self.measure(&tag, 22);
+        let x = cx - (wp + gap + wm) * 0.5;
+        self.text(&mut frame.hud, &pot, 22, x, y, CREAM, 0, 1.0);
+        let col = if mult > 0 { GOLD } else { [ROSE[0], ROSE[1], ROSE[2], 0.8] };
+        self.text(&mut frame.hud, &tag, 22, x + wp + gap, y, col, 0, 1.0);
     }
 
     fn paint_sockets(&mut self, frame: &mut Frame, y: f32) {
@@ -1611,6 +1721,11 @@ impl Session {
     }
 }
 
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn nearest(size: u16) -> u16 {
     const SIZES: [u16; 7] = [16, 20, 22, 26, 32, 48, 64];
     let mut best = SIZES[0];
@@ -1659,16 +1774,21 @@ fn store_save(save: &Save) {
 }
 
 fn format_save(save: &Save) -> String {
-    let mut out = format!("1\n{}\n{} {} {}\n{}\n", save.best, save.taught as u8, save.taught_jump as u8, save.taught_hold as u8, save.scores.len());
+    let mut out = format!("{SAVE_VERSION}\n{}\n{} {} {}\n{}\n", save.best, save.taught as u8, save.taught_jump as u8, save.taught_hold as u8, save.scores.len());
     for (n, at) in &save.scores {
         out.push_str(&format!("{n} {at}\n"));
     }
     out
 }
 
+/// Version 2 banks scores at lanterns. Saves from before are not read.
+const SAVE_VERSION: &str = "2";
+
 fn parse_save(raw: &str) -> Save {
     let mut lines = raw.lines();
-    let _ = lines.next();
+    if lines.next() != Some(SAVE_VERSION) {
+        lines = "".lines();
+    }
     let best = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let flags: Vec<u8> = lines.next().unwrap_or("").split_whitespace().filter_map(|s| s.parse().ok()).collect();
     let n: usize = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
