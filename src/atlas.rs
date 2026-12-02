@@ -50,12 +50,12 @@ pub fn load() -> Art {
     let props = shelf.finish();
 
     let bold = fontdue::Font::from_bytes(
-        include_bytes!("../../assets/fonts/Inter-Bold.ttf") as &[u8],
+        include_bytes!("../assets/fonts/Inter-Bold.ttf") as &[u8],
         fontdue::FontSettings::default(),
     )
     .expect("bold font");
     let med = fontdue::Font::from_bytes(
-        include_bytes!("../../assets/fonts/Inter-Medium.ttf") as &[u8],
+        include_bytes!("../assets/fonts/Inter-Medium.ttf") as &[u8],
         fontdue::FontSettings::default(),
     )
     .expect("medium font");
@@ -123,37 +123,37 @@ pub fn load() -> Art {
         glyphs,
         line_height,
         tiles: [
-            decode(include_bytes!("../../assets/sprites/tile_night.png")),
-            decode(include_bytes!("../../assets/sprites/tile_tide.png")),
-            decode(include_bytes!("../../assets/sprites/tile_storm.png")),
-            decode(include_bytes!("../../assets/sprites/tile_ember.png")),
+            decode(include_bytes!("../assets/sprites/tile_night.png")),
+            decode(include_bytes!("../assets/sprites/tile_tide.png")),
+            decode(include_bytes!("../assets/sprites/tile_storm.png")),
+            decode(include_bytes!("../assets/sprites/tile_ember.png")),
         ],
         arches: [
-            decode(include_bytes!("../../assets/sprites/arch_night.png")),
-            decode(include_bytes!("../../assets/sprites/arch_tide.png")),
-            decode(include_bytes!("../../assets/sprites/arch_storm.png")),
-            decode(include_bytes!("../../assets/sprites/arch_ember.png")),
+            decode(include_bytes!("../assets/sprites/arch_night.png")),
+            decode(include_bytes!("../assets/sprites/arch_tide.png")),
+            decode(include_bytes!("../assets/sprites/arch_storm.png")),
+            decode(include_bytes!("../assets/sprites/arch_ember.png")),
         ],
-        ridge_far: decode(include_bytes!("../../assets/sprites/ridge_far.png")),
-        ridge_near: decode(include_bytes!("../../assets/sprites/ridge_near.png")),
-        mist: decode(include_bytes!("../../assets/sprites/mist.png")),
+        ridge_far: decode(include_bytes!("../assets/sprites/ridge_far.png")),
+        ridge_near: decode(include_bytes!("../assets/sprites/ridge_near.png")),
+        mist: decode(include_bytes!("../assets/sprites/mist.png")),
     }
 }
 
 const CHARSET: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,'\"!?-:;/&+×·%()[]—–…";
 
 const PROPS: &[(&str, &[u8])] = &[
-    ("spark", include_bytes!("../../assets/sprites/spark.png")),
-    ("glow", include_bytes!("../../assets/sprites/glow.png")),
-    ("gem", include_bytes!("../../assets/sprites/gem.png")),
-    ("bomb_seal", include_bytes!("../../assets/sprites/bomb_seal.png")),
-    ("lantern_off", include_bytes!("../../assets/sprites/lantern_off.png")),
-    ("lantern_on", include_bytes!("../../assets/sprites/lantern_on.png")),
-    ("shadow", include_bytes!("../../assets/sprites/shadow.png")),
-    ("ring", include_bytes!("../../assets/sprites/ring.png")),
-    ("mote", include_bytes!("../../assets/sprites/mote.png")),
-    ("kanji", include_bytes!("../../assets/sprites/kanji.png")),
-    ("moon", include_bytes!("../../assets/sprites/moon.png")),
+    ("spark", include_bytes!("../assets/sprites/spark.png")),
+    ("glow", include_bytes!("../assets/sprites/glow.png")),
+    ("gem", include_bytes!("../assets/sprites/gem.png")),
+    ("bomb_seal", include_bytes!("../assets/sprites/bomb_seal.png")),
+    ("lantern_off", include_bytes!("../assets/sprites/lantern_off.png")),
+    ("lantern_on", include_bytes!("../assets/sprites/lantern_on.png")),
+    ("shadow", include_bytes!("../assets/sprites/shadow.png")),
+    ("ring", include_bytes!("../assets/sprites/ring.png")),
+    ("mote", include_bytes!("../assets/sprites/mote.png")),
+    ("kanji", include_bytes!("../assets/sprites/kanji.png")),
+    ("moon", include_bytes!("../assets/sprites/moon.png")),
 ];
 
 fn decode(bytes: &[u8]) -> Image {

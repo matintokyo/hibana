@@ -4,7 +4,7 @@
     python3 tools/generate_art.py
 
 Writes the sprites the Rust build embeds (assets/sprites) and the page
-icons (rust/site). The stone and arch are baked once per act palette.
+icons (repository root). The stone and arch are baked once per act palette.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 SPRITE = ROOT / "assets" / "sprites"
 PREVIEW = ROOT / "tools" / "preview"
-SITE = ROOT / "rust" / "site"
+SITE = ROOT
 
 PIX_X = 64
 PIX_Z = 40
@@ -955,7 +955,7 @@ def make_arch(lo, hi, edge) -> Image.Image:
 
 
 def save_site_icons(icon: Image.Image) -> None:
-    """The page icons in rust/site. Browsers and iOS round them, so they are flat."""
+    """The page icons, at the repository root. Browsers and iOS round them, so they are flat."""
     SITE.mkdir(parents=True, exist_ok=True)
     flat = Image.new("RGB", icon.size, (6, 7, 14))
     flat.paste(icon, mask=icon.getchannel("A"))

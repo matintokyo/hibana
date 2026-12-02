@@ -8,9 +8,9 @@ The game is written in Rust and runs in the browser. On iPhone, Safari draws it 
 
 ## Play
 
-The built pages are in `rust/site`. They need a local server. Opening `index.html` directly will not run.
+The built game is at the repository root: `index.html`, `hibana.js`, and `hibana_bg.wasm`. GitHub Pages serves it from there. Locally it needs a server; opening `index.html` directly will not run.
 
-From `rust/site`:
+From the repository root:
 
 ```bash
 python3 -m http.server 8741
@@ -85,21 +85,17 @@ The best score, the ten highest scores, and which marks you have cleared are kep
 
 ## Build
 
-The pages in `rust/site` are built from `rust/`. Run these from the repository root:
+The page is built from the Rust code in `src/`. Run these from the repository root:
 
 ```bash
-cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml
+cargo build --release --target wasm32-unknown-unknown
 ```
 
 ```bash
-wasm-bindgen --out-dir rust/site --target web --no-typescript rust/target/wasm32-unknown-unknown/release/hibana.wasm
+wasm-bindgen --out-dir . --target web --no-typescript target/wasm32-unknown-unknown/release/hibana.wasm
 ```
 
-```bash
-cp rust/index.html rust/site/index.html
-```
-
-That needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` command at the version in `rust/Cargo.lock`, which is 0.2.130:
+That needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` command at the version in `Cargo.lock`, which is 0.2.130:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -112,26 +108,26 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 There is also a desktop build, which has no sound. Add `--bot` to let the bot play:
 
 ```bash
-cargo run --release --manifest-path rust/Cargo.toml --bin hibana-native
+cargo run --release --bin hibana-native
 ```
 
 Run the tests:
 
 ```bash
-cargo test --manifest-path rust/Cargo.toml
+cargo test
 ```
 
 ## Code
 
 | File | What it does |
 | --- | --- |
-| `rust/src/sim.rs` | The rules: the track, its bends, forks and hazards, scoring, and the bot. It draws nothing. |
-| `rust/src/session.rs` | Screens, camera, effects, the HUD, How to play, and saves. |
-| `rust/src/app.rs` | The window, input, and the frame clock. |
-| `rust/src/audio.rs` | Drums, bass, and effects, made with Web Audio in the browser. |
-| `rust/src/gpu.rs`, `draw.rs`, `*.wgsl` | Drawing: the sky, the sprites, and the line marks. |
-| `rust/src/atlas.rs` | Packs the sprites and the type into textures while loading. |
-| `rust/src/marks.rs` | Builds the Hold & Release marks. |
+| `src/sim.rs` | The rules: the track, its bends, forks and hazards, scoring, and the bot. It draws nothing. |
+| `src/session.rs` | Screens, camera, effects, the HUD, How to play, and saves. |
+| `src/app.rs` | The window, input, and the frame clock. |
+| `src/audio.rs` | Drums, bass, and effects, made with Web Audio in the browser. |
+| `src/gpu.rs`, `draw.rs`, `*.wgsl` | Drawing: the sky, the sprites, and the line marks. |
+| `src/atlas.rs` | Packs the sprites and the type into textures while loading. |
+| `src/marks.rs` | Builds the Hold & Release marks. |
 
 ## Art
 
@@ -141,6 +137,6 @@ Sprites are generated, not drawn by hand:
 python3 tools/generate_art.py
 ```
 
-That needs [Pillow](https://python-pillow.org/). It writes the PNGs in `assets/sprites/`, which the game builds in, and the page icons in `rust/site/`. It also writes preview pictures to `tools/preview/`, which is not kept in the repository.
+That needs [Pillow](https://python-pillow.org/). It writes the PNGs in `assets/sprites/`, which the game builds in, and the page icons at the repository root. It also writes preview pictures to `tools/preview/`, which is not kept in the repository.
 
 The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`.
