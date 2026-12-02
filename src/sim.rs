@@ -145,7 +145,8 @@ pub struct Run {
     pub run_time: f32,
     pub gate: i32,
     pub alive: bool,
-    /// Banked points. The pot is added at each lantern and lost on death.
+    /// The score: 1 for each stone, straight away, plus each pot banked at a
+    /// lantern. The pot is lost on death.
     pub score: i32,
     pub pot: i32,
     pub combo: i32,
@@ -540,6 +541,7 @@ impl Run {
             StonePick::Alt => (**self.platforms[main].alt.as_ref().unwrap()).clone(),
         };
         events.push(Event::Land { index: snapshot.i, corner: snapshot.corner });
+        self.score += 1;
         self.pot += 1;
         if snapshot.gem_color >= 0 {
             self.pot += GEM_SCORE;
@@ -1243,10 +1245,13 @@ mod tests {
             run.bot_tick(1.0 / 60.0);
             let score_before = run.score;
             let pot_before = run.pot;
-            for event in run.step(1.0 / 60.0) {
+            let events = run.step(1.0 / 60.0);
+            let stones = events.iter().filter(|e| matches!(e, Event::Land { .. })).count() as i32;
+            let sets = events.iter().filter(|e| matches!(e, Event::Gem { set: true, .. })).count() as i32;
+            for event in &events {
                 if let Event::Bank { pot, mult, .. } = event {
-                    assert!(pot >= pot_before);
-                    assert_eq!(run.score - score_before, pot * mult, "only the bank adds to the score here");
+                    assert!(*pot >= pot_before);
+                    assert_eq!(run.score - score_before, stones + sets * SET_SCORE + pot * mult);
                     assert_eq!(run.pot, 0);
                     banks += 1;
                 }
@@ -1258,11 +1263,23 @@ mod tests {
     }
 
     #[test]
-    fn falling_loses_the_pot() {
+    fn each_stone_scores_one_straight_away() {
+        let mut run = Run::new(3, "");
+        let mut stones = 0;
+        for _ in 0..(5 * 60) {
+            run.bot_tick(1.0 / 60.0);
+            stones += run.step(1.0 / 60.0).iter().filter(|e| matches!(e, Event::Land { .. })).count() as i32;
+        }
+        assert!(stones > 5);
+        assert_eq!(run.score, stones, "no lantern yet, so only the stones count");
+    }
+
+    #[test]
+    fn falling_loses_the_pot_but_keeps_the_stones() {
         let run = run_for("", 10.0, false);
         assert!(!run.alive);
         assert!(run.pot > 0);
-        assert_eq!(run.score, 0);
+        assert_eq!(run.score, run.pot, "the stones crossed are scored; the same stones were in the pot");
     }
 
     #[test]

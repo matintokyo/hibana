@@ -59,13 +59,13 @@ When a run ends, the result screen names the cause: Too soon, Too late, Off the 
 
 ## Scoring
 
-Points go into a **pot** first, shown under the score with the multiplier beside it.
+The score rises by 1 with every stone. Bigger points go into a **pot** first, shown under the score with the multiplier beside it.
 
-- Every stone you cross adds 1 to the pot.
+- Every stone you cross scores 1 straight away, and adds 1 to the pot.
 - A veer through the middle of a bend is a **Perfect**. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to ×0. The multiplier carries from one lantern to the next.
 - At each lantern, the pot times the multiplier is added to your score, and the pot starts again from 0. At ×0, the pot banks nothing.
 - A **gem** adds 50 to the pot. There are seven colors, shown as sockets under the pot. Collecting all seven adds 1000 straight to the score, then the set clears.
-- If the run ends between lanterns, the pot is lost. The result screen shows how much.
+- If the run ends between lanterns, the pot is lost, but the points for the stones you crossed stay. The result screen shows how much was lost.
 
 The score turns gold when you pass your best.
 

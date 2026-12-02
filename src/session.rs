@@ -96,7 +96,7 @@ const GEMS: [[f32; 4]; 7] = [
 const LESSONS: &[(&str, &str, &str)] = &[
     ("The spark", "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.", "Next"),
     ("Bends", "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.", "Next"),
-    ("The pot", "Each stone adds 1 to the pot, shown under the score.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
+    ("The pot", "Each stone scores 1 straight away, and adds 1 to the pot, shown under the score.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
     ("Lanterns", "A lantern stands at the end of every bar. Pass it and the pot times the multiplier is added to your score.\n\nFall before the next lantern and the pot is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
     ("Gems and gates", "A gem adds 50 to the pot. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
     ("Rifts", "A Rift is a mine set into a stone, glowing orange. Tap on the stone before it and the spark hops over.\n\nLand on a Rift and the run ends.", "Next"),
