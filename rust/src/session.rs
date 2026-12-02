@@ -15,14 +15,25 @@ const CREAM: [f32; 4] = [0.965, 0.945, 0.906, 1.0];
 const GOLD: [f32; 4] = [0.941, 0.839, 0.612, 1.0];
 const ROSE: [f32; 4] = [1.0, 0.690, 0.537, 1.0];
 
-/// Light on the track, in stones. A lantern lights fully to `LANTERN_FULL` and
-/// fades out by `LANTERN_REACH`, so the stretch before the next lantern is dark.
-/// The spark always lights the stones right around it, so the next bend can be read.
+/// Light, in stones from the last lantern. The whole scene is lit to
+/// `LANTERN_FULL`, then darkens until `LANTERN_REACH`, so the stretch before
+/// the next lantern is dark. Stones darken to `AMBIENT`; the sky and hills
+/// only to `SKY_FLOOR`. The spark lights the stones right around it, and the
+/// lantern just passed lights its neighbors, so the next bend can be read.
 const LANTERN_FULL: f32 = 5.0;
-const LANTERN_REACH: f32 = 12.0;
+const LANTERN_REACH: f32 = 13.0;
+const LANTERN_NEAR: f32 = 1.6;
+const LANTERN_NEAR_REACH: f32 = 3.4;
 const SPARK_FULL: f32 = 2.6;
 const SPARK_REACH: f32 = 4.8;
-const AMBIENT: f32 = 0.10;
+const AMBIENT: f32 = 0.12;
+const SKY_FLOOR: f32 = 0.32;
+/// The lantern picture's size on screen, before the camera zoom.
+const LANTERN_SCALE: f32 = 0.5;
+/// How far the lantern's footprint hangs above its stone, before zoom.
+const LANTERN_LIFT: f32 = 10.0;
+/// How far below the picture's middle its footprint is, in picture pixels.
+const LANTERN_FOOT: f32 = 42.0;
 
 const START: u8 = 1;
 const HOW: u8 = 2;
@@ -220,11 +231,10 @@ pub struct Session {
     gem_glint: [f32; 7],
     catches: Vec<([f32; 2], [f32; 2], usize, f32)>,
     perfects_seen: i32,
-    /// The lantern lighting the track now, the one before it, and how far
-    /// the newest light has spread (0 when just lit, 1 when full).
+    /// The last lantern lit, and the light over the whole scene (1 is full),
+    /// which eases toward what the distance from that lantern calls for.
     light_z: f32,
-    light_prev_z: f32,
-    light_up: f32,
+    env: f32,
     /// Holds on a line: line id, where the press began, and where it ended
     /// or has reached. Live while the press is still down.
     holds: Vec<Hold>,
@@ -289,8 +299,7 @@ impl Session {
             catches: Vec::new(),
             perfects_seen: 0,
             light_z: 0.0,
-            light_prev_z: 0.0,
-            light_up: 1.0,
+            env: 1.0,
             holds: Vec::new(),
         };
         session.snap();
@@ -401,15 +410,16 @@ impl Session {
             shake: self.shake,
             zoom_pad: [self.cam_zoom, self.time],
         };
+        let sky = self.sky_light();
         let drift = 0.16 + (self.time * 0.05).sin() * 0.008;
         frame.sky = Sky {
             resolution: [w, h],
             time: self.time,
             pad0: 0.0,
-            top: act.top,
-            bottom: act.bottom,
-            moon: act.moon,
-            glow: act.glow,
+            top: dim(act.top, sky),
+            bottom: dim(act.bottom, sky),
+            moon: dim(act.moon, 0.55 + 0.45 * sky),
+            glow: dim(act.glow, sky),
             moon_center: [drift, 0.10],
             moon_radius: 0.028,
             grain: 0.008,
@@ -662,9 +672,7 @@ impl Session {
                 Event::Bank { pot, mult, x, z } => {
                     let gained = pot * mult;
                     cues.push(Cue::Bank { gained });
-                    self.light_prev_z = self.light_z;
                     self.light_z = z;
-                    self.light_up = 0.0;
                     let at = self.project(x, z);
                     if gained > 0 {
                         self.score_punch = self.score_punch.max(1.3);
@@ -781,7 +789,12 @@ impl Session {
             f.pos[1] -= 42.0 * dt;
         }
         self.floaters.retain(|f| f.life > 0.0);
-        self.light_up = (self.light_up + dt * 2.2).min(1.0);
+        let target = if self.dark() {
+            1.0 - smooth(LANTERN_FULL, LANTERN_REACH, self.run.pz - self.light_z)
+        } else {
+            1.0
+        };
+        self.env += (target - self.env) * (1.0 - (-5.0 * dt).exp());
         for c in &mut self.catches {
             c.3 += dt / 0.46;
         }
@@ -814,8 +827,7 @@ impl Session {
         self.catches.clear();
         self.holds.clear();
         self.light_z = 0.0;
-        self.light_prev_z = 0.0;
-        self.light_up = 1.0;
+        self.env = 1.0;
     }
 
     /// Follows each press on a line until it is let go.
@@ -847,12 +859,16 @@ impl Session {
         if !self.dark() {
             return 1.0;
         }
-        let lantern = |lz: f32| 1.0 - smooth(LANTERN_FULL, LANTERN_REACH, (z - lz).abs());
-        let newest = lantern(self.light_z) * self.light_up;
-        let before = lantern(self.light_prev_z);
+        let scene = AMBIENT + (1.0 - AMBIENT) * self.env;
+        let lantern = 1.0 - smooth(LANTERN_NEAR, LANTERN_NEAR_REACH, (z - self.light_z).abs());
         let d = ((x - self.run.px).powi(2) + (z - self.run.pz).powi(2)).sqrt();
         let spark = 1.0 - smooth(SPARK_FULL, SPARK_REACH, d);
-        AMBIENT.max(newest).max(before).max(spark)
+        scene.max(if self.light_z > 0.0 { lantern } else { 0.0 }).max(spark)
+    }
+
+    /// How lit the sky and hills are, from `SKY_FLOOR` to 1.
+    fn sky_light(&self) -> f32 {
+        SKY_FLOOR + (1.0 - SKY_FLOOR) * self.env
     }
 
     fn snap(&mut self) {
@@ -946,9 +962,10 @@ impl Session {
     }
 
     fn paint_backdrop(&mut self, frame: &mut Frame, act: &Act) {
-        self.ridges(frame, false, act.far, self.view_h * 0.40, self.view_h - self.view_h * 0.52 - self.view_h * 0.10, 16.0);
-        self.ridges(frame, true, act.near, self.view_h * 0.52, self.view_h - self.view_h * 0.52, 30.0);
-        let mist_c = [act.mist[0], act.mist[1], act.mist[2], 0.16];
+        let sky = self.sky_light();
+        self.ridges(frame, false, dim(act.far, sky), self.view_h * 0.40, self.view_h - self.view_h * 0.52 - self.view_h * 0.10, 16.0);
+        self.ridges(frame, true, dim(act.near, sky), self.view_h * 0.52, self.view_h - self.view_h * 0.52, 30.0);
+        let mist_c = [act.mist[0] * sky, act.mist[1] * sky, act.mist[2] * sky, 0.16];
         let mw = self.view_w * 1.35;
         self.sprite(&mut frame.back, TEX_MIST, false, [self.view_w * 0.5 + (self.time * 0.15).sin() * 12.0, self.view_h * 0.82], [mw, mw * 0.28], [0.0, 0.0, 1.0, 1.0], mist_c, 0.0, 0.0, 0.0);
         let motes = self.motes.clone();
@@ -961,7 +978,7 @@ impl Session {
                 continue;
             }
             let sc = mote.sc * 64.0;
-            self.sprite(&mut frame.back, TEX_PROPS, true, [x * self.view_w, y * self.view_h], [sc, sc], self.prop("mote"), [1.0, 0.93, 0.84, a], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, [x * self.view_w, y * self.view_h], [sc, sc], self.prop("mote"), [1.0, 0.93, 0.84, a * sky], 0.0, 0.0, 0.0);
         }
     }
 
@@ -1068,33 +1085,39 @@ impl Session {
             self.sprite(&mut frame.back, TEX_PROPS, false, gem_at, [192.0 * gscl, 192.0 * gscl], self.prop("gem"), [tint[0] * shine, tint[1] * shine, tint[2] * shine, gem_fade], rot, 0.0, 0.0);
         }
         if p.lantern && p.gate_to <= 0 {
-            self.paint_lantern(frame, p.i, [at[0], at[1] - 62.0 * self.cam_zoom], fade, None);
+            self.paint_lantern(frame, p.i, at, fade, None);
         }
     }
 
-    /// A paper lantern, dark until the spark passes it. `cord_from` hangs it
-    /// from a screen height, as under a gate's arch.
-    fn paint_lantern(&mut self, frame: &mut Frame, i: i32, center: [f32; 2], fade: f32, cord_from: Option<f32>) {
+    /// A lantern hanging over the center of stone `i`, dark until the spark
+    /// passes it. `cord_from` ties it to a screen height, as under a gate.
+    fn paint_lantern(&mut self, frame: &mut Frame, i: i32, stone: [f32; 2], fade: f32, cord_from: Option<f32>) {
         let zoom = self.cam_zoom;
         let lit = i < self.run.next_index;
-        let swing = (self.time * 1.8 + i as f32).sin();
-        let pos = [center[0] + swing * 1.2 * zoom, center[1] + swing.abs() * 0.6 * zoom];
-        let size = [160.0 * 0.40 * zoom, 224.0 * 0.40 * zoom];
+        let bob = (self.time * 1.6 + i as f32).sin() * 1.2 * zoom;
+        let size = [72.0 * LANTERN_SCALE * zoom, 128.0 * LANTERN_SCALE * zoom];
+        // The picture's footprint sits LANTERN_FOOT below its middle.
+        let foot = stone[1] - LANTERN_LIFT * zoom + bob;
+        let pos = [stone[0], foot - LANTERN_FOOT * LANTERN_SCALE * zoom];
+        // Light on the stone right under it, so it reads as over the center.
+        if lit {
+            self.sprite(&mut frame.back, TEX_PROPS, true, stone, [96.0 * zoom, 60.0 * zoom], self.prop("glow"), [1.0, 0.84, 0.56, 0.55 * fade], 0.0, 0.0, 0.0);
+        } else {
+            self.sprite(&mut frame.back, TEX_PROPS, false, stone, [40.0 * zoom, 25.0 * zoom], self.prop("shadow"), [0.0, 0.0, 0.0, 0.35 * fade], 0.0, 0.0, 0.0);
+        }
         if let Some(y0) = cord_from {
-            let y1 = pos[1] - size[1] * 0.45;
+            let y1 = pos[1] - size[1] * 0.5 + 12.0 * LANTERN_SCALE * zoom;
             if y1 > y0 {
-                self.sprite(&mut frame.back, TEX_PROPS, false, [(center[0] + pos[0]) * 0.5, (y0 + y1) * 0.5], [2.0 * zoom, y1 - y0], self.prop("white"), [0.13, 0.07, 0.06, fade], 0.0, 0.0, 0.0);
+                self.sprite(&mut frame.back, TEX_PROPS, false, [stone[0], (y0 + y1) * 0.5], [1.6 * zoom, y1 - y0], self.prop("white"), [0.85, 0.86, 0.88, fade], 0.0, 0.0, 0.0);
             }
         }
         if lit {
-            let flicker = 0.9 + 0.1 * (self.time * 9.0 + i as f32).sin();
-            let g = 256.0 * 0.95 * zoom;
-            self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [1.0, 0.62, 0.30, 0.75 * fade * flicker], 0.0, 0.0, 0.0);
-            self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern"), [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
+            let flicker = 0.92 + 0.08 * (self.time * 9.0 + i as f32).sin();
+            let g = 150.0 * zoom;
+            self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [1.0, 0.84, 0.56, 0.55 * fade * flicker], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern_on"), [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
         } else {
-            let g = 256.0 * 0.6 * zoom;
-            self.sprite(&mut frame.back, TEX_PROPS, true, pos, [g, g], self.prop("glow"), [1.0, 0.45, 0.20, 0.16 * fade], 0.0, 0.0, 0.0);
-            self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern"), [0.34, 0.27, 0.26, fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, false, pos, size, self.prop("lantern_off"), [1.0, 1.0, 1.0, fade], 0.0, 0.0, 0.0);
         }
     }
 
@@ -1134,9 +1157,7 @@ impl Session {
             let number_at = [at[0], at[1] + (252.0 - 448.0) * sc];
             self.text(&mut frame.back, &format!("{}", gate_to + 1), 20, number_at[0], number_at[1] - 12.0, [CREAM[0], CREAM[1], CREAM[2], fade], 1, 1.0);
             // A gate is a lantern too. It hangs under the number.
-            let cord = number_at[1] + 12.0;
-            let hang = [at[0], cord + 6.0 * self.cam_zoom + 224.0 * 0.40 * self.cam_zoom * 0.5];
-            self.paint_lantern(frame, i, hang, fade, Some(cord));
+            self.paint_lantern(frame, i, at, fade, Some(number_at[1] + 12.0));
             shown += 1;
         }
     }
@@ -1719,6 +1740,10 @@ impl Session {
     fn save_now(&self) -> Save {
         Save { best: self.best, taught: self.taught, taught_jump: self.taught_jump, taught_hold: self.taught_hold, scores: self.scores.clone() }
     }
+}
+
+fn dim(color: [f32; 4], k: f32) -> [f32; 4] {
+    [color[0] * k, color[1] * k, color[2] * k, color[3]]
 }
 
 fn smooth(e0: f32, e1: f32, x: f32) -> f32 {

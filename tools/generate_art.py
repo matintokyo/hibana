@@ -260,33 +260,87 @@ def make_bomb_seal() -> Image.Image:
     return img.resize((TILE_W, TILE_H), Image.Resampling.LANCZOS)
 
 
-def make_lantern() -> Image.Image:
-    """A paper lantern, lit from inside. The game darkens it until it is passed."""
-    w, h = 160, 224
-    cx, cy = w / 2, h / 2 + 4
-    rx, ry = 54, 72
-    px = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
-    for y in range(h):
-        for x in range(w):
-            q = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-            if q > 1.0:
-                continue
-            edge = smoothstep(0.80, 1.0, q)
-            heat = 1.0 - q ** 0.8
-            col = lerp3((0.86, 0.36, 0.14), (1.0, 0.90, 0.66), heat)
-            px[y * w + x] = (col[0], col[1], col[2], 1.0 - 0.15 * edge)
-    img = _to_image(px, w, h)
+def make_lantern(lit: bool) -> Image.Image:
+    """A modern lantern: four white boards around an open frame, a slate cap,
+    a thin wooden base, and a warm light inside.
+
+    Drawn in the game's own view of the ground (64 px across, 40 px deep and
+    50 px up per stone unit), corner first like the stones, at 4x.
+    The footprint's center is the middle of the picture's width, at FOOT_Y.
+    """
+    k = 4
+    w, h = 72 * k, 128 * k
+    cx, foot = w / 2, h - 22 * k
+    a = 0.46  # half the footprint's diagonal, in stone units
+
+    def P(x, z, y):
+        return (cx + x * 64 * k, foot - z * 40 * k - y * 50 * k)
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    for k in range(1, 7):
-        t = -1.0 + k * 2.0 / 7.0
-        y = cy + t * ry
-        half = rx * math.sqrt(max(0.0, 1.0 - t * t))
-        d.arc((cx - half, y - 7, cx + half, y + 7), 0, 180, fill=(150, 54, 24, 120), width=2)
-    for top in (cy - ry - 8, cy + ry - 6):
-        d.rounded_rectangle((cx - 30, top, cx + 30, top + 14), radius=4, fill=(34, 18, 16, 255))
-    d.line([(cx, 2), (cx, cy - ry - 8)], fill=(34, 18, 16, 255), width=3)
-    d.ellipse((cx - 6, 0, cx + 6, 10), outline=(34, 18, 16, 255), width=3)
-    return img.filter(ImageFilter.GaussianBlur(radius=0.4))
+    L, F, R, B = (-a, 0.0), (0.0, -a), (a, 0.0), (0.0, a)
+
+    def lerp2(p, q, t):
+        return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+    def quad(p, q, y0, y1, col, inset=0.0):
+        p = (p[0] * (1 - inset), p[1] * (1 - inset))
+        q = (q[0] * (1 - inset), q[1] * (1 - inset))
+        d.polygon([P(*p, y0), P(*q, y0), P(*q, y1), P(*p, y1)], fill=col)
+
+    def slab(scale, y0, y1, top, left, right):
+        l, f, r, b = [(x * scale, z * scale) for x, z in (L, F, R, B)]
+        quad(l, f, y0, y1, left)
+        quad(f, r, y0, y1, right)
+        d.polygon([P(*l, y1), P(*f, y1), P(*r, y1), P(*b, y1)], fill=top)
+
+    base0, base1, top0, cap1 = 0.0, 0.10, 1.62, 1.76
+    warm = lit
+    inner = (255, 222, 160, 255) if warm else (122, 132, 150, 255)
+    inner_hi = (255, 240, 204, 255) if warm else (140, 150, 168, 255)
+    board_l = (226, 224, 220, 255) if warm else (150, 158, 172, 255)
+    board_r = (246, 244, 238, 255) if warm else (176, 184, 198, 255)
+    edge = (255, 214, 140, 255) if warm else (112, 122, 140, 255)
+    slots = ((0.0, 0.32), (0.68, 1.0))
+
+    # The far boards, seen from inside through the open slots.
+    for p, q in ((L, B), (B, R)):
+        for t0, t1 in ((0.0, 0.44), (0.56, 1.0)):
+            quad(lerp2(p, q, t0), lerp2(p, q, t1), base1, top0, inner)
+            quad(lerp2(p, q, t0), lerp2(p, q, t1), base1, base1 + 0.55, inner_hi)
+    # The base, with a pool of light on it.
+    slab(1.04, base0, base1, (170, 146, 116, 255) if warm else (104, 98, 96, 255),
+         (128, 104, 80, 255) if warm else (78, 74, 76, 255), (150, 124, 96, 255) if warm else (90, 86, 88, 255))
+    if warm:
+        pool = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        pp = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
+        bx, by = P(0.0, 0.0, base1)
+        _radial(pp, w, h, bx, by, 30 * k, (1.0, 0.93, 0.74, 0.95), power=1.6)
+        pool = _to_image(pp, w, h)
+        img.alpha_composite(pool)
+        d = ImageDraw.Draw(img)
+    if warm:
+        # The light inside, between the boards.
+        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.polygon([P(*L, base1), P(*F, base1), P(*R, base1), P(*R, top0), P(*B, top0), P(*L, top0)], fill=(255, 214, 150, 110))
+        img.alpha_composite(glow)
+        d = ImageDraw.Draw(img)
+    # The near boards, their inner edges lit.
+    for p, q, col in ((L, F, board_l), (F, R, board_r)):
+        for t0, t1 in slots:
+            quad(lerp2(p, q, t0), lerp2(p, q, t1), base1, top0, col)
+        for t in (0.32, 0.68):
+            e = lerp2(p, q, t)
+            quad(e, (e[0] * 0.86, e[1] * 0.86), base1, top0, edge)
+    # The slate cap, a small box on it, and a handle.
+    slab(1.08, top0, cap1, (92, 96, 104, 255), (52, 54, 60, 255), (66, 68, 76, 255))
+    slab(0.52, cap1, cap1 + 0.08, (64, 66, 74, 255), (34, 36, 40, 255), (44, 46, 52, 255))
+    # The handle lies flat along the cap's near left edge.
+    h0 = lerp2(L, F, 0.22)
+    h1 = lerp2(L, F, 0.78)
+    d.line([P(h0[0] * 0.86, h0[1] * 0.86, cap1 + 0.02), P(h1[0] * 0.86, h1[1] * 0.86, cap1 + 0.02)], fill=(214, 216, 220, 255), width=int(2.4 * k))
+    return img.resize((w // k, h // k), Image.Resampling.LANCZOS)
 
 
 def make_mote() -> Image.Image:
@@ -809,7 +863,8 @@ def main() -> None:
     gem = make_gem()
     save(gem, "gem.png")
     save(make_bomb_seal(), "bomb_seal.png")
-    save(make_lantern(), "lantern.png")
+    save(make_lantern(False), "lantern_off.png")
+    save(make_lantern(True), "lantern_on.png")
     save(make_mote(), "mote.png")
     ring = make_ring()
     save(ring, "ring.png")
