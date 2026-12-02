@@ -1072,14 +1072,14 @@ impl Session {
             let s = 0.25 * draw.r * self.cam_zoom * pop;
             let size = [512.0 * s, 320.0 * s];
             self.sprite(&mut frame.back, TEX_PROPS, false, [at[0], at[1] + 16.0 * self.cam_zoom], [size[0] * 1.25, size[1] * 0.62], self.prop("shadow"), [0.0, 0.0, 0.0, 0.40 * fade * light], 0.0, 0.0, 0.0);
-            // A line stone is darker and settled, so its mark carries it.
-            let line = draw.line_id != 0;
-            let shade = if line { light * 0.72 } else { light };
             // Stones lose their shine as the dark comes in.
-            let gloss_lost = if self.dark() { 1.0 - light } else { 0.0 };
-            let quiet = if line { 1.0 } else { gloss_lost.clamp(0.0, 1.0) };
+            let quiet = if self.dark() { (1.0 - light).clamp(0.0, 1.0) } else { 0.0 };
             let mode = if quiet > 0.0 { 1.0 } else { 0.0 };
-            self.sprite(&mut frame.back, TEX_TILE, false, at, size, [0.0, 0.0, 1.0, 1.0], [shade, shade, shade, fade], 0.0, quiet, mode);
+            self.sprite(&mut frame.back, TEX_TILE, false, at, size, [0.0, 0.0, 1.0, 1.0], [light, light, light, fade], 0.0, quiet, mode);
+            // A Tether stone keeps its edge, with smoked glass inside it.
+            if draw.line_id != 0 {
+                self.sprite(&mut frame.back, TEX_PROPS, false, at, size, self.prop("tether_face"), [light.max(0.4), light.max(0.4), light.max(0.4), fade], 0.0, 0.0, 0.0);
+            }
             self.paint_stone_extras(frame, act, &draw, at, size, ahead, fade, hot, light);
         }
     }
@@ -1095,8 +1095,12 @@ impl Session {
             // A Rift: a mine set into the stone. Its magma lights itself, so it reads in the dark.
             let pulse = 0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin();
             let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
-            let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.42, 0.14] };
+            let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.30, 0.12] };
             let lit = light.max(0.5);
+            // The stone's own edge glows in the Rift's color.
+            let rim = self.prop("stone_rim");
+            self.sprite(&mut frame.back, TEX_PROPS, false, at, size, rim, [tint[0], tint[1], tint[2], 0.9 * bomb_fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, at, size, rim, [tint[0] * 0.6 * pulse, tint[1] * 0.6 * pulse, tint[2] * 0.6 * pulse, bomb_fade], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, false, at, size, self.prop("bomb_rock"), [lit, lit, lit, bomb_fade], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, true, at, size, self.prop("bomb_glow"), [tint[0] * pulse, tint[1] * pulse, tint[2] * pulse, bomb_fade], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, true, at, [size[0] * 1.15, size[1] * 1.15], self.prop("glow"), [tint[0], tint[1], tint[2], 0.15 * pulse * bomb_fade], 0.0, 0.0, 0.0);

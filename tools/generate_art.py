@@ -228,112 +228,114 @@ def make_gem() -> Image.Image:
     return img.filter(ImageFilter.GaussianBlur(radius=0.3))
 
 
+def tile_uv():
+    """The stone tile's own coordinates: u and v from -1 to 1, and its diamond
+    distance d (|u| + |v|), so overlays line up with the stone exactly."""
+    import numpy as np
+
+    yy, xx = np.mgrid[0:TILE_H, 0:TILE_W].astype(np.float32)
+    u = (xx + 0.5) / TILE_W * 2 - 1
+    v = (yy + 0.5) / TILE_H * 2 - 1
+    return u, v, np.abs(u) + np.abs(v)
+
+
+def rgba(rgb, alpha) -> Image.Image:
+    import numpy as np
+
+    data = np.dstack([np.clip(rgb, 0, 1), np.clip(alpha, 0, 1)])
+    return Image.fromarray((data * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
+def make_stone_rim() -> Image.Image:
+    """The stone's bright edge band as a white mask, the same band the stone
+    tile draws, so the game can make a stone's edge glow in any color."""
+    import numpy as np
+
+    _, _, d = tile_uv()
+
+    def sm(e0, e1, x):
+        t = np.clip((x - e0) / (e1 - e0), 0, 1)
+        return t * t * (3 - 2 * t)
+
+    rim = sm(0.74, 0.90, d) * (1.0 - sm(0.945, 0.995, d))
+    white = np.ones(d.shape + (3,), np.float32)
+    return rgba(white, rim)
+
+
+def make_tether_face() -> Image.Image:
+    """The face of a Tether stone, laid inside the stone's edge: dark smoked
+    glass with a fine engraved grid that follows the stone's sides."""
+    import numpy as np
+
+    u, v, d = tile_uv()
+    inside = np.clip((0.73 - d) / 0.03, 0, 1)
+    a = (u + v) * 7.0
+    b = (u - v) * 7.0
+    grid = np.maximum(np.exp(-((a - np.round(a)) / 0.035) ** 2), np.exp(-((b - np.round(b)) / 0.035) ** 2))
+    top = np.clip(0.5 - v * 0.5, 0, 1)
+    base = 0.06 + 0.06 * top
+    value = base + 0.10 * grid * (0.5 + 0.5 * top)
+    rgb = np.dstack([value * 0.86, value * 0.95, value * 1.12])
+    return rgba(rgb, inside * 0.92)
+
+
 def make_bomb() -> tuple[Image.Image, Image.Image]:
-    """A Rift: a mine in a precise plate of dark glass set into the stone.
+    """A Rift: a plate of dark glass set inside a stone's edge, filled by a
+    mine's face: a trigger light in a seam, inside a ring of angled warning
+    stripes, with a fine glowing line along the plate's edge.
 
-    At its heart, a trigger light in a glowing seam, inside a ring of angled
-    warning stripes, on a low casing with bolts. Sharp fractures run out from
-    it across the plate, and a fine line is inset along the plate's edge.
-    Magma glows in the fractures, the stripes and the trigger.
-
-    Two pictures in the stone's plane: the plate, lit from the upper left,
-    and the magma's light, white with its strength in alpha, which the game
-    adds in its own color (red while armed, green once hopped). Authored
-    top-down on a square, then squashed to the stone tile's size.
+    Two pictures in the stone's plane: the cuts, dark with lit edges, and the
+    magma's light, white with its strength in alpha, which the game adds in
+    its own color (red while armed, green once hopped). Authored top-down on
+    a square, then squashed to the stone tile's size.
     """
     import numpy as np
 
     S = 1024
     c = S / 2
-    rng = np.random.default_rng(12)
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
     r = np.sqrt((xx - c) ** 2 + (yy - c) ** 2) / c
-    ang = np.arctan2(yy - c, xx - c)
     diamond = (np.abs(xx - c) + np.abs(yy - c)) / c
-
-    def arr(img: Image.Image) -> np.ndarray:
-        return np.asarray(img, np.float32) / 255
+    ang = np.arctan2(yy - c, xx - c)
 
     def blur(a: np.ndarray, radius: float) -> np.ndarray:
-        return arr(Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius)))
+        img = Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
+        return np.asarray(img.filter(ImageFilter.GaussianBlur(radius)), np.float32) / 255
 
     def ramp(x: np.ndarray, a: float, b: float) -> np.ndarray:
         return np.clip((x - a) / (b - a), 0, 1)
 
-    # Fractures: a few from the mine at uneven angles, running nearly straight
-    # and forking near their ends, plus short loose cracks near the edges.
-    cracks = Image.new("L", (S, S), 0)
-    d = ImageDraw.Draw(cracks)
+    # The stone's face inside its edge reaches about half the square's width.
+    band = ramp(r, 0.335, 0.350) * ramp(0.500 - r, 0.0, 0.015)
+    stripes = band * ramp(np.cos(ang * 16 + (r - 0.42) * 30), 0.2, 0.45)
+    seam = ramp(r, 0.205, 0.220) * ramp(0.270 - r, 0.0, 0.015)
+    trigger = ramp(0.210 - r, 0.0, 0.02)
+    # The plate sits inside the stone's edge band, with a bevel.
+    plate = ramp(0.73 - diamond, 0.0, 0.035)
 
-    def inside(px: float, py: float) -> bool:
-        return (abs(px - c) + abs(py - c)) / c < 0.80
-
-    def run(x: float, y: float, a0: float, length: float, width: int, fork: bool) -> None:
-        steps = 3
-        for i in range(steps):
-            a0 += rng.uniform(-0.18, 0.18)
-            nx = x + math.cos(a0) * length / steps
-            ny = y + math.sin(a0) * length / steps
-            if not inside(nx, ny):
-                return
-            d.line([(x, y), (nx, ny)], fill=255, width=width)
-            x, y = nx, ny
-            width = max(4, width - 1)
-        if fork:
-            for side in (-1, 1):
-                fa = a0 + side * rng.uniform(0.25, 0.45)
-                run(x, y, fa, length * rng.uniform(0.25, 0.4), max(3, width - 2), False)
-
-    for base, length in ((0.35, 0.36), (1.95, 0.28), (3.30, 0.34), (4.75, 0.24)):
-        a0 = base + rng.uniform(-0.15, 0.15)
-        run(c + math.cos(a0) * c * 0.30, c + math.sin(a0) * c * 0.30, a0, c * length, 9, True)
-    for base in (1.15, 2.65, 5.55):
-        a0 = base + rng.uniform(-0.1, 0.1)
-        x, y = c + math.cos(a0) * c * 0.58, c + math.sin(a0) * c * 0.58
-        run(x, y, a0 + math.pi / 2 + rng.uniform(-0.4, 0.4), c * rng.uniform(0.10, 0.16), 4, False)
-    # Fractures stop just outside the stripes.
-    crack = blur(arr(cracks), 1.2) * ramp(r, 0.29, 0.31)
-
-    # Height: a bevelled plate, a low casing with bolts, the trigger in its
-    # seam, the stripes, and V-cut fractures.
-    plate = ramp(0.88 - diamond, 0.0, 0.07)
-    casing = ramp(0.38 - r, 0.0, 0.04)
-    dome = casing * (0.55 + 0.35 * np.sqrt(np.clip(1 - (r / 0.38) ** 2, 0, 1)))
-    bolts = np.zeros((S, S), np.float32)
-    for k in range(8):
-        b0 = k * math.pi / 4 + math.pi / 8
-        bx, by = c + math.cos(b0) * c * 0.33, c + math.sin(b0) * c * 0.33
-        dist = np.sqrt((xx - bx) ** 2 + (yy - by) ** 2) / (c * 0.026)
-        bolts += np.sqrt(np.clip(1 - dist * dist, 0, 1))
-    seam = ramp(r, 0.115, 0.128) * ramp(0.155 - r, 0.0, 0.013)
-    trigger = ramp(0.12 - r, 0.0, 0.016)
-    band = ramp(r, 0.19, 0.203) * ramp(0.277 - r, 0.0, 0.013)
-    stripes = band * ramp(np.cos(ang * 12 + (r - 0.23) * 44), 0.2, 0.45)
-    height = plate * 1.0 + dome * 0.9 + bolts * 0.25 + trigger * 0.75 - seam * 0.5 - stripes * 0.18 - crack * 0.6
-    hy, hx = np.gradient(blur(np.clip(height / 2 + 0.5, 0, 1), 1.0) * 2 * 90.0)
+    # Relief: the stripes and seam are cut in; the trigger is a raised cap.
+    height = plate * 1.0 + trigger * 0.8 - seam * 0.6 - stripes * 0.35
+    hy, hx = np.gradient(blur(np.clip(height / 2 + 0.5, 0, 1), 1.2) * 2 * 90.0)
     lx, ly, lz = -0.55, -0.62, 0.56
     lit = (-hx * lx - hy * ly + lz) / np.sqrt(hx * hx + hy * hy + 1.0) / lz
     lit = np.clip(lit, 0.2, 1.9)
-
-    # Dark glass with a soft sheen across it.
-    sheen = np.exp(-(((xx - c) / c + (yy - c) / c + 0.55) / 0.35) ** 2) * 0.10
-    base = 0.13 + 0.05 * (1 - r) + sheen
-    value = np.clip(base * lit, 0, 1) * (1.0 - 0.8 * crack) * (1.0 - 0.7 * seam)
-    value = value * (1.0 - 0.5 * stripes) + 0.06 * bolts
-    alpha = ramp(0.92 - diamond, 0.0, 0.015)
+    sheen = np.exp(-(((xx - c) / c + (yy - c) / c + 0.45) / 0.30) ** 2) * 0.10
+    glass = (0.13 + 0.05 * (1 - r) + sheen) * lit
+    value = glass * (1 - trigger) + 0.26 * trigger * lit
+    value = value * (1.0 - 0.7 * seam) * (1.0 - 0.5 * stripes)
+    alpha = plate * 0.97
     rgb = np.dstack([value * 0.94, value * 0.96, value * 1.04])
-    plate_img = Image.fromarray((np.dstack([np.clip(rgb, 0, 1), alpha]) * 255 + 0.5).astype(np.uint8), "RGBA")
+    cuts_img = rgba(rgb, alpha)
 
-    # The magma's light: fractures, stripes, the seam and trigger, the inset line.
-    inset = np.exp(-((diamond - 0.835) / 0.005) ** 2) * 0.35
-    glow = crack * 1.0 + blur(crack, 8) * 0.55 + blur(crack, 24) * 0.30
-    light = np.exp(-(r / 0.05) ** 2)
-    glow += seam * 1.0 + stripes * 0.85 + light * 1.0 + blur(light, 18) * 0.6 + inset
-    glow = np.clip(glow * alpha, 0, 1)
-    white = np.ones((S, S), np.float32)
-    glow_img = Image.fromarray((np.dstack([white, white, white, glow]) * 255 + 0.5).astype(np.uint8), "RGBA")
+    light = np.exp(-(r / 0.09) ** 2)
+    glow = seam * 1.0 + stripes * 0.85 + light * 1.0 + blur(light, 26) * 0.6
+    glow += blur(stripes, 10) * 0.35
+    glow += np.exp(-((diamond - 0.685) / 0.004) ** 2) * 0.35
+    glow *= plate
+    white = np.ones((S, S, 3), np.float32)
+    glow_img = rgba(white, glow)
     size = (TILE_W, TILE_H)
-    return plate_img.resize(size, Image.Resampling.LANCZOS), glow_img.resize(size, Image.Resampling.LANCZOS)
+    return cuts_img.resize(size, Image.Resampling.LANCZOS), glow_img.resize(size, Image.Resampling.LANCZOS)
 
 
 def make_lantern(lit: bool) -> Image.Image:
@@ -1053,6 +1055,8 @@ def main() -> None:
     bomb_rock, bomb_glow = make_bomb()
     save(bomb_rock, "bomb_rock.png")
     save(bomb_glow, "bomb_glow.png")
+    save(make_stone_rim(), "stone_rim.png")
+    save(make_tether_face(), "tether_face.png")
     save(make_moon(), "moon.png")
     save(make_lantern(False), "lantern_off.png")
     save(make_lantern(True), "lantern_on.png")

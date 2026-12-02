@@ -148,6 +148,8 @@ const PROPS: &[(&str, &[u8])] = &[
     ("gem", include_bytes!("../assets/sprites/gem.png")),
     ("bomb_rock", include_bytes!("../assets/sprites/bomb_rock.png")),
     ("bomb_glow", include_bytes!("../assets/sprites/bomb_glow.png")),
+    ("stone_rim", include_bytes!("../assets/sprites/stone_rim.png")),
+    ("tether_face", include_bytes!("../assets/sprites/tether_face.png")),
     ("lantern_off", include_bytes!("../assets/sprites/lantern_off.png")),
     ("lantern_on", include_bytes!("../assets/sprites/lantern_on.png")),
     ("shadow", include_bytes!("../assets/sprites/shadow.png")),
@@ -230,6 +232,14 @@ mod tests {
         }
         for ch in "0123456789×".chars() {
             assert!(art.glyphs.contains_key(&(ch, 64)), "missing score glyph {ch:?}");
+        }
+    }
+
+    #[test]
+    fn every_picture_fits_in_the_atlas() {
+        let art = load();
+        for (name, _) in PROPS {
+            assert_ne!(art.prop_uv[name], [0.0, 0.0, 1.0, 1.0], "{name} did not fit");
         }
     }
 }
