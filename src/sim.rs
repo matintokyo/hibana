@@ -49,6 +49,8 @@ pub enum Event {
     Land { index: i32, corner: bool },
     Perfect { combo: i32, x: f32, z: f32 },
     Near { x: f32, z: f32 },
+    /// A bend off center reset a multiplier above zero.
+    Break { x: f32, z: f32 },
     Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
     Hop,
     Line,
@@ -593,7 +595,7 @@ impl Run {
             && (self.flip_z - p.z).abs() <= p.r * 0.72
             && self.lat * p.exit > 0.0;
         if !matched {
-            self.combo = 0;
+            self.reset_combo(p, events);
             return;
         }
         let dist = ((self.flip_x - p.x).powi(2) + (self.flip_z - p.z).powi(2)).sqrt();
@@ -610,8 +612,15 @@ impl Run {
             if dist >= NEAR_DIST {
                 events.push(Event::Near { x: p.x, z: p.z });
             }
-            self.combo = 0;
+            self.reset_combo(p, events);
         }
+    }
+
+    fn reset_combo(&mut self, p: &Platform, events: &mut Vec<Event>) {
+        if self.combo > 0 {
+            events.push(Event::Break { x: p.x, z: p.z });
+        }
+        self.combo = 0;
     }
 
     fn die(&mut self, events: &mut Vec<Event>, reason: Death) {

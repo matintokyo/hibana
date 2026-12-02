@@ -652,6 +652,11 @@ impl Session {
                     let at = self.project(x, z);
                     self.floater("CLOSE", [at[0], at[1] - 28.0], ROSE, 22);
                 }
+                Event::Break { x, z } => {
+                    // The multiplier is lost where the player is looking.
+                    let at = self.project(x, z);
+                    self.floater("×0", [at[0], at[1] - 58.0], ROSE, 26);
+                }
                 Event::Gem { x, z, color, fresh, set } => {
                     cues.push(Cue::Gem);
                     self.score_punch = self.score_punch.max(1.12);
@@ -1414,6 +1419,9 @@ impl Session {
             self.paint_sockets(frame, top + 156.0);
             self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
             self.paint_coach(frame);
+            if self.phase == Phase::Play {
+                self.paint_bonus_tag(frame);
+            }
         }
         if self.phase == Phase::Paused {
             self.dim(frame, 0.28);
@@ -1527,6 +1535,39 @@ impl Session {
         self.text(&mut frame.hud, &amount, 22, x + wl + gap, y, CREAM, 0, 1.0);
         let col = if mult > 0 { GOLD } else { [ROSE[0], ROSE[1], ROSE[2], 0.8] };
         self.text(&mut frame.hud, &tag, 22, x + wl + gap + wa + gap, y, col, 0, 1.0);
+    }
+
+    /// The bonus and multiplier, live, over the next lantern, where they will
+    /// be banked. While that lantern is still beyond the top of the track, the
+    /// tag waits at the top, above where it will appear.
+    fn paint_bonus_tag(&mut self, frame: &mut Frame) {
+        let start = self.run.next_index.max(0) as usize;
+        let Some(p) = self.run.platforms.iter().skip(start).find(|p| p.lantern) else { return };
+        let (x, z, r, gate) = (p.x, p.z, p.r, p.gate_to > 0);
+        let at = self.project(x, z);
+        let zoom = self.cam_zoom;
+        let above = if gate {
+            // Over the gate's arch.
+            448.0 * 0.295 * r * zoom + 22.0
+        } else {
+            // Over the lantern hanging above its stone.
+            (LANTERN_LIFT + LANTERN_FOOT * LANTERN_SCALE + 64.0 * LANTERN_SCALE) * zoom + 22.0
+        };
+        let ceiling = self.safe_top + 200.0;
+        let y = (at[1] - above).max(ceiling);
+        let amount = format!("+{}", self.run.bonus);
+        let mult = self.run.multiplier();
+        let tag = format!("×{mult}");
+        let gap = 8.0;
+        let wa = self.measure(&amount, 22);
+        let wm = self.measure(&tag, 22);
+        let width = wa + gap + wm + 20.0;
+        let cx = at[0].clamp(width * 0.5 + 8.0, self.view_w - width * 0.5 - 8.0);
+        self.round(&mut frame.hud, cx - width * 0.5, y - 16.0, width, 32.0, [0.03, 0.04, 0.07, 0.55], 10.0);
+        let x0 = cx - width * 0.5 + 10.0;
+        self.text(&mut frame.hud, &amount, 22, x0, y - 14.0, CREAM, 0, 1.0);
+        let col = if mult > 0 { GOLD } else { [ROSE[0], ROSE[1], ROSE[2], 0.85] };
+        self.text(&mut frame.hud, &tag, 22, x0 + wa + gap, y - 14.0, col, 0, 1.0);
     }
 
     fn paint_sockets(&mut self, frame: &mut Frame, y: f32) {
