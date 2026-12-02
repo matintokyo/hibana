@@ -3,18 +3,14 @@
 
     python3 tools/generate_art.py
 
-The stone texture is channel-packed so the game can recolor it per act:
-    R = lacquer lighting (0 dark, 1 lit)
-    G = rim / inlay mask
-    B = additive specular
-    A = coverage
+Writes the sprites the Rust build embeds (assets/sprites) and the page
+icons (rust/site). The stone and arch are baked once per act palette.
 """
 
 from __future__ import annotations
 
 import math
 import os
-import random
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -22,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 SPRITE = ROOT / "assets" / "sprites"
 PREVIEW = ROOT / "tools" / "preview"
+SITE = ROOT / "rust" / "site"
 
 PIX_X = 64
 PIX_Z = 40
@@ -358,19 +355,6 @@ def make_mist() -> Image.Image:
     img = Image.new("RGBA", (w, h))
     img.putdata(px)
     return img.filter(ImageFilter.GaussianBlur(radius=6))
-
-
-def make_grain() -> Image.Image:
-    w = h = 128
-    rng = random.Random(7)
-    px = []
-    for _ in range(w * h):
-        v = int(rng.gauss(128, 28))
-        v = int(clamp(v, 0, 255))
-        px.append((v, v, v, 255))
-    img = Image.new("RGBA", (w, h))
-    img.putdata(px)
-    return img.filter(ImageFilter.GaussianBlur(radius=0.45))
 
 
 def make_kanji() -> Image.Image:
@@ -788,6 +772,16 @@ def make_arch(lo, hi, edge) -> Image.Image:
     return out
 
 
+def save_site_icons(icon: Image.Image) -> None:
+    """The page icons in rust/site. Browsers and iOS round them, so they are flat."""
+    SITE.mkdir(parents=True, exist_ok=True)
+    flat = Image.new("RGB", icon.size, (6, 7, 14))
+    flat.paste(icon, mask=icon.getchannel("A"))
+    for name, side in (("favicon.png", 32), ("apple-touch-icon.png", 180)):
+        flat.resize((side, side), Image.Resampling.LANCZOS).save(SITE / name, "PNG", optimize=True)
+        print(f"  {name:18} {side}x{side}")
+
+
 def main() -> None:
     print("generating")
     tile = make_tile()
@@ -810,14 +804,11 @@ def main() -> None:
     save(ridge_near, "ridge_near.png")
     mist = make_mist()
     save(mist, "mist.png")
-    save(make_grain(), "grain.png")
     kanji = make_kanji()
     save(kanji, "kanji.png")
     for name, pal in PALETTES.items():
         save(make_arch(pal["lo"], pal["hi"], pal["edge"]), f"arch_{name}.png")
-    save(make_icon(tile), "icon.png")
-    # Project icon lives at the root as well.
-    make_icon(tile).save(ROOT / "icon.png", "PNG", optimize=True)
+    save_site_icons(make_icon(tile))
     build_preview(tile, spark, gem, ring, ridge_far, ridge_near, mist, kanji)
 
 

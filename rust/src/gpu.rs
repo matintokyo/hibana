@@ -6,7 +6,7 @@ use std::sync::Arc;
 use winit::window::Window;
 
 use crate::atlas::{Art, Image};
-use crate::draw::{Frame, Inst, Sprite, TEX_ARCH, TEX_FAR, TEX_FONT, TEX_MIST, TEX_NEAR, TEX_PROPS, TEX_TILE};
+use crate::draw::{Frame, Inst, Sprite};
 use crate::marks::PlaneVert;
 
 const MAX_SPRITES: usize = 2048;
@@ -546,10 +546,4 @@ fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, img: &Image) {
 
 fn clone_img(img: &Image) -> Image {
     Image { w: img.w, h: img.h, rgba: img.rgba.clone() }
-}
-
-// Silence unused constant warnings if a texture id is only used by the session.
-#[allow(dead_code)]
-fn _tex_ids() -> u8 {
-    TEX_PROPS + TEX_FONT + TEX_TILE + TEX_ARCH + TEX_FAR + TEX_NEAR + TEX_MIST
 }

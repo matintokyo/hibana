@@ -57,7 +57,7 @@ impl App {
             frame: Frame::new(),
             gpu_rx: None,
             last: None,
-            edges: Edges { down: false, up: false, pos: [0.0, 0.0], pos_ok: false, escape: false, bot: wants_bot(), hidden: false },
+            edges: Edges { down: false, up: false, pos: [0.0, 0.0], escape: false, bot: wants_bot(), hidden: false },
             pointer: [0.0, 0.0],
             frames: 0,
             window_max: 0.0,
@@ -67,22 +67,22 @@ impl App {
         }
     }
 
-    fn logical(&self) -> (f32, f32, f64) {
-        let Some(window) = &self.window else { return (402.0, 874.0, 1.0) };
-        let scale = window.scale_factor().clamp(1.0, 3.0);
+    fn logical(&self) -> (f32, f32) {
+        let Some(window) = &self.window else { return (402.0, 874.0) };
         #[cfg(target_arch = "wasm32")]
         {
             use winit::platform::web::WindowExtWebSys;
             if let Some(canvas) = window.canvas() {
                 let w = canvas.client_width().max(1) as f32;
                 let h = canvas.client_height().max(1) as f32;
-                return (w, h, scale);
+                return (w, h);
             }
         }
+        let scale = window.scale_factor().clamp(1.0, 3.0);
         let size = window.inner_size();
         let w = (size.width as f64 / scale).max(1.0) as f32;
         let h = (size.height as f64 / scale).max(1.0) as f32;
-        (w, h, scale)
+        (w, h)
     }
 
     fn frame(&mut self) {
@@ -112,7 +112,7 @@ impl App {
         self.edges.bot = self.bot;
         self.edges.hidden = page_hidden();
         self.edges.pos = self.pointer;
-        let (w, h, _) = self.logical();
+        let (w, h) = self.logical();
         let (top, bottom) = safe_insets();
         if let Some(session) = &mut self.session {
             session.set_safe(top, bottom);
@@ -148,13 +148,11 @@ impl App {
         self.edges.down = false;
         self.edges.up = false;
         self.edges.escape = false;
-        let _ = window;
     }
 
     fn pointer(&mut self, physical_x: f64, physical_y: f64) {
         let scale = self.window.as_ref().map(|w| w.scale_factor()).unwrap_or(1.0).max(0.01);
         self.pointer = [(physical_x / scale) as f32, (physical_y / scale) as f32];
-        self.edges.pos_ok = true;
     }
 }
 
