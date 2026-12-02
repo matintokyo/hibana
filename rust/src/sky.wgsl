@@ -52,7 +52,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     var m = uv - sky.moon_center;
     m.x = m.x * sky.resolution.x / max(sky.resolution.y, 1.0);
     let md = length(m);
-    let rim = smoothstep(sky.moon_radius * 1.8, sky.moon_radius * 0.95, md);
+    let rim = smoothstep(sky.moon_radius * 2.3, sky.moon_radius * 0.7, md);
     let haze = smoothstep(sky.moon_radius * 6.0, sky.moon_radius, md);
     col = col + sky.glow.rgb * (rim * rim * 0.45 + haze * haze * 0.12);
     if (uv.y < 0.52) {

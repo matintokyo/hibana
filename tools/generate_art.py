@@ -344,105 +344,52 @@ def make_lantern(lit: bool) -> Image.Image:
 
 
 def make_moon() -> Image.Image:
-    """A full moon: bright highlands, gray-blue seas, bright-rimmed craters,
-    and rays from a young crater. Square, so it is round on any screen."""
+    """A full moon with soft, cloudy seas, lit from the upper left, its far
+    side fading into the sky and its rim soft. Square, so it is round on any
+    screen."""
     import numpy as np
 
     n = 1024
-    rng = np.random.default_rng(29)
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
-    u = (xx - n / 2 + 0.5) / (n / 2 - 6)
-    v = (yy - n / 2 + 0.5) / (n / 2 - 6)
-    r2 = u * u + v * v
+    u = (xx - n / 2 + 0.5) / (n / 2 - 4)
+    v = (yy - n / 2 + 0.5) / (n / 2 - 4)
+    r = np.sqrt(u * u + v * v)
 
-    def value_noise(cells: int, seed: int, X=None, Y=None) -> np.ndarray:
-        X = xx / n if X is None else X
-        Y = yy / n if Y is None else Y
-        g = np.random.default_rng(seed).random((cells + 3, cells + 3)).astype(np.float32)
-        fx = np.clip(X, 0, 0.999) * cells
-        fy = np.clip(Y, 0, 0.999) * cells
+    def noise(scale: float, seed: int) -> np.ndarray:
+        cells = int(np.ceil(2 * scale)) + 3
+        g = np.random.default_rng(seed).random((cells, cells)).astype(np.float32)
+        fx, fy = (u + 1) * scale, (v + 1) * scale
         ix, iy = fx.astype(int), fy.astype(int)
         tx, ty = fx - ix, fy - iy
-        tx, ty = tx * tx * (3 - 2 * tx), ty * ty * (3 - 2 * ty)
-        a, b = g[iy, ix], g[iy, ix + 1]
-        c, d = g[iy + 1, ix], g[iy + 1, ix + 1]
-        return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty
+        tx = tx * tx * tx * (tx * (tx * 6 - 15) + 10)
+        ty = ty * ty * ty * (ty * (ty * 6 - 15) + 10)
+        top = g[iy, ix] * (1 - tx) + g[iy, ix + 1] * tx
+        bottom = g[iy + 1, ix] * (1 - tx) + g[iy + 1, ix + 1] * tx
+        return top * (1 - ty) + bottom * ty
 
-    def fbm(base: int, seed: int, octaves: int = 5, X=None, Y=None) -> np.ndarray:
-        out = np.zeros((n, n), np.float32)
-        amp, total = 1.0, 0.0
-        for o in range(octaves):
-            out += amp * value_noise(base * 2 ** o, seed + o, X, Y)
-            total += amp
-            amp *= 0.5
-        return out / total
+    def fbm(scale: float, seed: int) -> np.ndarray:
+        return 0.5 * noise(scale, seed) + 0.3 * noise(scale * 2.1, seed + 1) + 0.2 * noise(scale * 4.3, seed + 2)
 
-    speckle = rng.random((n, n)).astype(np.float32)
-    speckle = np.asarray(Image.fromarray((speckle * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2)), np.float32) / 255
-    albedo = 0.82 + 0.08 * (fbm(20, 3) - 0.5) + 0.10 * (speckle - 0.5)
-    # Seas are overlapping round basins with ragged edges, mostly up and left.
-    seas = np.zeros((n, n), np.float32)
-    basins = [(-0.42, -0.30, 0.30), (-0.10, -0.48, 0.24), (0.30, -0.36, 0.20), (0.46, -0.02, 0.17),
-              (-0.55, 0.12, 0.22), (-0.20, -0.05, 0.18), (0.10, 0.06, 0.14), (-0.30, 0.42, 0.14),
-              (0.52, -0.50, 0.10), (0.20, -0.62, 0.11)]
-    for bx, by, br in basins:
-        dx, dy = u - bx, v - by
-        seas += np.exp(-(dx * dx + dy * dy) / (0.7 * br * br))
-    # Warp the noise, so the coasts wander instead of following a grid.
-    wx = xx / n + 0.10 * (fbm(3, 41, 4) - 0.5)
-    wy = yy / n + 0.10 * (fbm(3, 43, 4) - 0.5)
-    seas += 1.1 * (fbm(5, 11, 5, wx, wy) - 0.5)
-    sea = np.clip((seas - 0.60) / 0.32, 0.0, 1.0)
-    sea = np.asarray(Image.fromarray((sea * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6)), np.float32) / 255
-    sea = sea * sea * (3 - 2 * sea)
-    albedo = albedo * (1.0 - 0.22 * sea * (0.65 + 0.7 * fbm(16, 17, 4)))
+    limb = np.sqrt(np.clip(1.0 - r * r, 0, 1))
+    seas = fbm(1.5, 7)
+    pits = fbm(6.0, 13)
+    t = np.clip((seas - 0.38) / 0.34, 0, 1)
+    face = (0.80 + 0.20 * limb) * (0.95 + 0.07 * pits)
+    # Seas are a soft blue rather than a darker gray.
+    sea = t * t * (3 - 2 * t)
+    sea = np.asarray(Image.fromarray((sea * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(18)), np.float32)[..., None] / 255 * 0.85
+    land = np.array([0.96, 0.97, 1.0], np.float32)
+    water = np.array([0.72, 0.79, 0.92], np.float32)
 
-    # Craters: a slightly dark floor and a bright rim; fewer on the seas.
-    for _ in range(140):
-        cx, cy = rng.uniform(-1, 1, 2)
-        if cx * cx + cy * cy > 1.0:
-            continue
-        rad = 0.010 / rng.uniform(0.12, 1.0) ** 0.8
-        rad = min(rad, 0.06)
-        px, py = int((cx + 1) * n / 2), int((cy + 1) * n / 2)
-        if rng.random() < 0.6 * sea[min(py, n - 1), min(px, n - 1)]:
-            continue
-        reach = int(rad * n / 2 * 1.6) + 2
-        y0, y1 = max(py - reach, 0), min(py + reach, n)
-        x0, x1 = max(px - reach, 0), min(px + reach, n)
-        du = u[y0:y1, x0:x1] - cx
-        dv = v[y0:y1, x0:x1] - cy
-        d = np.sqrt(du * du + dv * dv) / rad
-        floor = np.clip(1.0 - d, 0, 1)
-        rim = np.exp(-((d - 1.0) / 0.16) ** 2)
-        lit = 0.5 + 0.5 * np.clip(-(du + dv) / (rad * 1.4), -1, 1)
-        albedo[y0:y1, x0:x1] *= 1.0 - 0.06 * floor
-        albedo[y0:y1, x0:x1] += 0.045 * rim * (0.5 + 0.5 * lit)
-
-    # A young crater with bright rays, low on the face.
-    tx, ty = 0.18, 0.56
-    du, dv = u - tx, v - ty
-    dist = np.sqrt(du * du + dv * dv)
-    ang = np.arctan2(dv, du)
-    rays = np.zeros((n, n), np.float32)
-    for a in rng.uniform(-np.pi, np.pi, 18):
-        width = rng.uniform(0.012, 0.03)
-        length = rng.uniform(0.4, 1.1)
-        delta = np.angle(np.exp(1j * (ang - a)))
-        rays += np.exp(-(delta / width) ** 2) * np.clip(1 - dist / length, 0, 1)
-    albedo += 0.06 * np.clip(rays, 0, 1) * (dist > 0.03)
-    albedo += 0.16 * np.exp(-(dist / 0.02) ** 2)
-
-    mu = np.sqrt(np.clip(1.0 - r2, 0, 1))
-    shade = albedo * (0.84 + 0.16 * mu ** 0.6)
-    tint = np.array([0.93, 0.96, 1.0], np.float32)
-    rgb = np.clip(shade[..., None] * tint * 1.30, 0, 1)
     # Lit from the upper left; the far side fades softly into the sky.
-    side = (u * -0.6 + v * -0.8)
+    side = u * -0.6 + v * -0.8
     phase = np.clip((side + 0.80) / 1.10, 0, 1)
     phase = phase * phase * (3 - 2 * phase)
-    rgb = rgb * (0.35 + 0.65 * phase[..., None])
-    alpha = np.clip((1.0 - np.sqrt(r2)) * (n / 2) / 2.0, 0, 1) * (0.10 + 0.90 * phase)
+    tint = land * (1 - sea) + water * sea
+    rgb = np.clip(face[..., None] * tint * 1.06 * (0.35 + 0.65 * phase[..., None]), 0, 1)
+    # A soft rim instead of a hard circle.
+    edge = np.clip((1.0 - r) / 0.07, 0, 1)
+    alpha = edge * edge * (3 - 2 * edge) * (0.10 + 0.90 * phase)
     img = np.dstack([rgb, alpha[..., None]])
     out = Image.fromarray((img * 255 + 0.5).astype(np.uint8), "RGBA")
     return out.resize((224, 224), Image.Resampling.LANCZOS)
