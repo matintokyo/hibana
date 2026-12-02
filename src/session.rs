@@ -1071,6 +1071,7 @@ impl Session {
             let zb = self.stone(b.0, b.1).z;
             zb.partial_cmp(&za).unwrap_or(std::cmp::Ordering::Equal)
         });
+        let mut rims = Vec::new();
         for (i, alt) in stones {
             let draw = {
                 let p = self.stone(i, alt);
@@ -1106,7 +1107,27 @@ impl Session {
                 self.sprite(&mut frame.back, TEX_PROPS, false, at, size, self.prop("tether_face"), [light.max(0.4), light.max(0.4), light.max(0.4), fade], 0.0, 0.0, 0.0);
             }
             self.paint_stone_extras(frame, act, &draw, at, size, ahead, fade, hot, light);
+            if draw.bomb {
+                rims.push((draw.i, at, size, ahead, fade));
+            }
         }
+        // A Rift's edge glows in its color. It is drawn after every stone, so
+        // the stone before it, which is nearer, does not cover half of it.
+        let rim = self.prop("stone_rim");
+        for (i, at, size, ahead, fade) in rims {
+            let passed = i < self.run.next_index;
+            let (tint, pulse, bomb_fade) = self.rift_look(i, passed, ahead, at, fade);
+            self.sprite(&mut frame.back, TEX_PROPS, false, at, size, rim, [tint[0], tint[1], tint[2], 0.9 * bomb_fade], 0.0, 0.0, 0.0);
+            self.sprite(&mut frame.back, TEX_PROPS, true, at, size, rim, [tint[0] * 0.6 * pulse, tint[1] * 0.6 * pulse, tint[2] * 0.6 * pulse, bomb_fade], 0.0, 0.0, 0.0);
+        }
+    }
+
+    /// A Rift's color, its pulse, and how visible it is.
+    fn rift_look(&self, i: i32, passed: bool, ahead: f32, at: [f32; 2], fade: f32) -> ([f32; 3], f32, f32) {
+        let pulse = 0.82 + 0.18 * (self.time * 4.2 + i as f32).sin();
+        let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
+        let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.30, 0.12] };
+        (tint, pulse, bomb_fade)
     }
 
     fn paint_stone_extras(&mut self, frame: &mut Frame, act: &Act, p: &StoneDraw, at: [f32; 2], size: [f32; 2], ahead: f32, fade: f32, hot: f32, light: f32) {
@@ -1118,14 +1139,8 @@ impl Session {
         }
         if p.bomb {
             // A Rift: a mine set into the stone. Its magma lights itself, so it reads in the dark.
-            let pulse = 0.82 + 0.18 * (self.time * 4.2 + p.i as f32).sin();
-            let bomb_fade = if ahead > 0.0 { self.sky_band(at[1]) } else { fade };
-            let tint = if passed { [0.30, 1.0, 0.45] } else { [1.0, 0.30, 0.12] };
+            let (tint, pulse, bomb_fade) = self.rift_look(p.i, passed, ahead, at, fade);
             let lit = light.max(0.5);
-            // The stone's own edge glows in the Rift's color.
-            let rim = self.prop("stone_rim");
-            self.sprite(&mut frame.back, TEX_PROPS, false, at, size, rim, [tint[0], tint[1], tint[2], 0.9 * bomb_fade], 0.0, 0.0, 0.0);
-            self.sprite(&mut frame.back, TEX_PROPS, true, at, size, rim, [tint[0] * 0.6 * pulse, tint[1] * 0.6 * pulse, tint[2] * 0.6 * pulse, bomb_fade], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, false, at, size, self.prop("bomb_rock"), [lit, lit, lit, bomb_fade], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, true, at, size, self.prop("bomb_glow"), [tint[0] * pulse, tint[1] * pulse, tint[2] * pulse, bomb_fade], 0.0, 0.0, 0.0);
             self.sprite(&mut frame.back, TEX_PROPS, true, at, [size[0] * 1.15, size[1] * 1.15], self.prop("glow"), [tint[0], tint[1], tint[2], 0.15 * pulse * bomb_fade], 0.0, 0.0, 0.0);
