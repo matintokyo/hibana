@@ -857,8 +857,11 @@ impl Session {
             if dz > self.run.speed * BEAT_AHEAD {
                 break;
             }
-            let gate = if p.gate_to > self.run.gate { p.gate_to } else { self.run.gate };
-            cues.push(Cue::Stone { index: p.i, gate, delay: (dz / self.run.speed).max(0.0) });
+            // A Rift has no beat: hopping it plays only the hop's own tone.
+            if !p.bomb {
+                let gate = if p.gate_to > self.run.gate { p.gate_to } else { self.run.gate };
+                cues.push(Cue::Stone { index: p.i, gate, delay: (dz / self.run.speed).max(0.0) });
+            }
             i += 1;
         }
         self.beat_next = i;
