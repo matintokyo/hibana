@@ -161,6 +161,11 @@ impl Audio {
     }
 }
 
+/// Shifts every beat, in milliseconds; positive plays beats later. Tune it
+/// with the `?debug=1` readout: tapping on the beat should read about 0 ms.
+#[cfg(target_arch = "wasm32")]
+const BEAT_OFFSET_MS: f64 = 0.0;
+
 #[cfg(target_arch = "wasm32")]
 struct Web {
     ctx: web_sys::AudioContext,
@@ -298,8 +303,10 @@ impl Web {
                 }
             }
             Cue::Stone { index, gate, delay } => {
-                // Start it early by the output delay, so it is heard on time.
-                let ahead = (delay as f64 - self.output_latency()).max(0.0);
+                // Play it at the crossing, shifted by BEAT_OFFSET_MS. The
+                // output delay browsers report is not trusted: a phone that
+                // reported 15 ms heard every beat 15 ms early once it was used.
+                let ahead = (delay as f64 + BEAT_OFFSET_MS / 1000.0).max(0.0);
                 self.ahead.set(ahead);
                 self.to_beats.set(true);
                 self.stone(index, gate);
