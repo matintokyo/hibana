@@ -51,6 +51,9 @@ pub enum Event {
     Near { x: f32, z: f32 },
     /// A bend off center reset a multiplier above zero.
     Break { x: f32, z: f32 },
+    /// A turn at a bend: how far along the track from the bend's center it
+    /// happened, in stone units. Negative is before the center.
+    Turn { dz: f32 },
     Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
     Hop,
     Line,
@@ -599,6 +602,7 @@ impl Run {
             return;
         }
         let dist = ((self.flip_x - p.x).powi(2) + (self.flip_z - p.z).powi(2)).sqrt();
+        events.push(Event::Turn { dz: self.flip_z - p.z });
         self.flip_valid = false;
         if dist <= PERFECT_DIST {
             self.combo += 1;
