@@ -7,7 +7,7 @@ use crate::atlas::{Art, Glyph};
 use crate::audio::Cue;
 use crate::draw::{Cam, Frame, Inst, Sky, Sprite, TEX_ARCH, TEX_FAR, TEX_FONT, TEX_MIST, TEX_NEAR, TEX_PROPS, TEX_TILE};
 use crate::marks::{self, PlaneVert};
-use crate::sim::{Action, Event, Run};
+use crate::sim::{Action, Event, Run, PERFECT_DIST};
 
 const PIX_X: f32 = 64.0;
 const PIX_Z: f32 = 40.0;
@@ -193,9 +193,6 @@ struct Hold {
 
 struct Save {
     best: i32,
-    taught: bool,
-    taught_jump: bool,
-    taught_hold: bool,
     scores: Vec<(i32, u64)>,
 }
 
@@ -215,9 +212,6 @@ pub struct Session {
     dying_t: f32,
     flip_lock: f32,
     best: i32,
-    taught: bool,
-    taught_jump: bool,
-    taught_hold: bool,
     scores: Vec<(i32, u64)>,
     drill: &'static str,
     lesson: usize,
@@ -293,9 +287,6 @@ impl Session {
             dying_t: 0.0,
             flip_lock: 0.0,
             best: save.best,
-            taught: save.taught,
-            taught_jump: save.taught_jump,
-            taught_hold: save.taught_hold,
             scores: save.scores,
             drill: "",
             lesson: 0,
@@ -680,14 +671,10 @@ impl Session {
     fn consume(&mut self, events: Vec<Event>, cues: &mut Vec<Cue>) {
         for event in events {
             match event {
-                Event::Land { index, corner, .. } => {
+                Event::Land { index, .. } => {
                     self.ignite.insert(index, 1.0);
                     self.spark_stretch = self.spark_stretch.max(0.12);
                     self.score_punch = self.score_punch.max(1.06);
-                    if corner && !self.taught && self.phase == Phase::Play {
-                        self.taught = true;
-                        store_save(&self.save_now());
-                    }
                 }
                 Event::Perfect { combo, x, z } => {
                     self.perfects_seen += 1;
@@ -739,18 +726,10 @@ impl Session {
                 }
                 Event::Hop => {
                     cues.push(Cue::Hop);
-                    if !self.taught_jump && self.phase == Phase::Play {
-                        self.taught_jump = true;
-                        store_save(&self.save_now());
-                    }
                 }
                 Event::Line => {
                     cues.push(Cue::LineClear);
                     self.score_punch = self.score_punch.max(1.08);
-                    if !self.taught_hold && self.phase == Phase::Play {
-                        self.taught_hold = true;
-                        store_save(&self.save_now());
-                    }
                 }
                 Event::Bank { bonus, mult, x, z } => {
                     let gained = bonus * mult;
@@ -1688,105 +1667,76 @@ impl Session {
         }
     }
 
+    /// Hints on the track, every run: the Perfect zone and TAP on the first
+    /// two bends, JUMP on the first Rift, and HOLD and RELEASE on the first
+    /// Tether. Practice runs show the hint for their own lesson.
     fn paint_coach(&mut self, frame: &mut Frame) {
-        let start = (self.run.next_index - 1).max(0) as usize;
-        let mut mark = "";
-        let mut stone_i: Option<usize> = None;
+        let pz = self.run.pz;
+        let next = self.run.next_index;
+        let mut hints: Vec<(usize, &'static str)> = Vec::new();
+        let mut tether: i32 = 0;
         if self.drilling() && !self.run.drill_passed() {
+            let start = (next - 1).max(0) as usize;
             for (i, p) in self.run.platforms.iter().enumerate().skip(start) {
-                if self.drill == "turn" && p.corner {
-                    stone_i = Some(i);
-                    mark = "TAP";
-                    break;
+                let hint = match self.drill {
+                    "turn" if p.corner => "TAP",
+                    "bomb" if p.bomb => "JUMP",
+                    "line" if p.line_id != 0 && p.line_at == 0 => "HOLD",
+                    _ => continue,
+                };
+                if hint == "HOLD" {
+                    tether = p.line_id;
                 }
-                if self.drill == "bomb" && p.bomb {
-                    stone_i = Some(i);
-                    mark = "JUMP";
-                    break;
-                }
-                if self.drill == "line" && p.line_id != 0 && p.line_at == 0 {
-                    stone_i = Some(i);
-                    mark = "HOLD";
-                    break;
-                }
-            }
-        } else if !self.taught && self.phase == Phase::Play {
-            for (i, p) in self.run.platforms.iter().enumerate().skip(start) {
-                if p.corner {
-                    stone_i = Some(i);
-                    mark = "TAP";
-                    break;
-                }
+                hints.push((i, hint));
+                break;
             }
         } else if self.phase == Phase::Play {
-            let mut best = 9999.0;
-            if !self.taught_jump {
-                for (i, p) in self.run.platforms.iter().enumerate().skip(start) {
-                    if !p.bomb || p.i < 1 {
-                        continue;
-                    }
-                    let ahead = p.z - self.run.pz;
-                    if ahead < -0.2 || ahead > 9.0 || ahead >= best {
-                        continue;
-                    }
-                    best = ahead;
-                    stone_i = Some(i);
-                    mark = "JUMP";
+            let near = |z: f32| z - pz <= 9.0;
+            // The first two bends, until each one's window has closed.
+            for (i, p) in self.run.platforms.iter().enumerate().filter(|(_, p)| p.corner).take(2) {
+                if p.z + p.r * 0.72 >= pz && near(p.z) {
+                    hints.push((i, "TAP"));
+                    break;
                 }
             }
-            if !self.taught_hold {
-                for (i, p) in self.run.platforms.iter().enumerate().skip(start) {
-                    if p.line_id == 0 || p.line_at != 0 {
-                        continue;
-                    }
-                    let ahead = p.z - self.run.pz;
-                    if ahead < -0.2 || ahead > 9.0 || ahead >= best {
-                        continue;
-                    }
-                    best = ahead;
-                    stone_i = Some(i);
-                    mark = "HOLD";
+            // The first Rift, until it is hopped.
+            if let Some((i, p)) = self.run.platforms.iter().enumerate().find(|(_, p)| p.bomb) {
+                if p.i >= next && near(p.z) {
+                    hints.push((i, "JUMP"));
+                }
+            }
+            // The first Tether, until it is entered.
+            if let Some((i, p)) = self.run.platforms.iter().enumerate().find(|(_, p)| p.line_id != 0 && p.line_at == 0) {
+                tether = p.line_id;
+                if p.i >= next && near(p.z) {
+                    hints.push((i, "HOLD"));
                 }
             }
         }
-        let stone_xz = stone_i.map(|i| {
-            let s = &self.run.platforms[i];
-            (s.x, s.z, s.line_id)
-        });
-        if let Some((x, z, _)) = stone_xz {
+        let pulse = 0.5 + 0.5 * (self.time * 4.4).sin();
+        for (i, hint) in hints {
+            let (x, z) = {
+                let s = &self.run.platforms[i];
+                (s.x, s.z)
+            };
             let pos = self.project(x, z);
-            let pulse = 0.5 + 0.5 * (self.time * 4.4).sin();
-            if mark == "TAP" {
-                let sc = self.cam_zoom * (0.34 + pulse * 0.04);
-                self.sprite(&mut frame.front, TEX_PROPS, true, pos, [256.0 * sc, 256.0 * sc], self.prop("ring"), [1.0, 0.9, 0.7, 0.28 + pulse * 0.35], 0.0, 0.0, 0.0);
-                self.coach_word(frame, mark, pos, pulse);
-            } else if !mark.is_empty() {
-                self.coach_word(frame, mark, pos, pulse);
+            if hint == "TAP" {
+                // The Perfect zone, flat on the stone: turn with the spark over it.
+                let fade = self.distance_fade(z - pz);
+                frame.plane.extend(marks::zone([x, z], PERFECT_DIST, fade, pulse));
             }
+            self.coach_word(frame, hint, pos, pulse);
         }
-        let teaching = (self.drilling() && self.drill == "line" && !self.run.drill_passed()) || (self.phase == Phase::Play && !self.taught_hold);
-        if !teaching {
-            return;
-        }
-        let line_id = if self.run.line_hold != 0 {
-            self.run.line_hold
-        } else if mark == "HOLD" {
-            stone_xz.map(|s| s.2).unwrap_or(0)
-        } else {
-            0
-        };
-        if line_id == 0 {
-            return;
-        }
-        let end = self.run.platforms.iter().find(|p| p.line_id == line_id && p.line_at == 2).map(|p| (p.x, p.z));
-        if let Some((x, z)) = end {
-            let ahead = z - self.run.pz;
-            if ahead < -0.2 || ahead > 11.0 {
-                return;
+        // RELEASE on the first Tether's last stone, while it is ahead.
+        if tether != 0 {
+            let end = self.run.platforms.iter().find(|p| p.line_id == tether && p.line_at == 2).map(|p| (p.x, p.z));
+            if let Some((x, z)) = end {
+                let ahead = z - pz;
+                if (-0.2..=11.0).contains(&ahead) {
+                    let pos = self.project(x, z);
+                    self.coach_word(frame, "RELEASE", pos, pulse);
+                }
             }
-            let pos = self.project(x, z);
-            let pulse = 0.5 + 0.5 * (self.time * 4.4).sin();
-            self.coach_word(frame, "RELEASE", pos, pulse);
         }
     }
 
@@ -1966,7 +1916,7 @@ impl Session {
     }
 
     fn save_now(&self) -> Save {
-        Save { best: self.best, taught: self.taught, taught_jump: self.taught_jump, taught_hold: self.taught_hold, scores: self.scores.clone() }
+        Save { best: self.best, scores: self.scores.clone() }
     }
 }
 
@@ -2027,7 +1977,9 @@ fn store_save(save: &Save) {
 }
 
 fn format_save(save: &Save) -> String {
-    let mut out = format!("{SAVE_VERSION}\n{}\n{} {} {}\n{}\n", save.best, save.taught as u8, save.taught_jump as u8, save.taught_hold as u8, save.scores.len());
+    // The third line once held which hints had been cleared. Hints now show
+    // every run; the line stays so saves keep their layout.
+    let mut out = format!("{SAVE_VERSION}\n{}\n0 0 0\n{}\n", save.best, save.scores.len());
     for (n, at) in &save.scores {
         out.push_str(&format!("{n} {at}\n"));
     }
@@ -2043,7 +1995,7 @@ fn parse_save(raw: &str) -> Save {
         lines = "".lines();
     }
     let best = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let flags: Vec<u8> = lines.next().unwrap_or("").split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    let _hints = lines.next();
     let n: usize = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut scores = Vec::new();
     for _ in 0..n {
@@ -2056,13 +2008,7 @@ fn parse_save(raw: &str) -> Save {
             }
         }
     }
-    Save {
-        best,
-        taught: flags.first().copied().unwrap_or(0) != 0,
-        taught_jump: flags.get(1).copied().unwrap_or(0) != 0,
-        taught_hold: flags.get(2).copied().unwrap_or(0) != 0,
-        scores,
-    }
+    Save { best, scores }
 }
 
 /// The beat offset is kept apart from the save, as a debug setting.
