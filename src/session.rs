@@ -51,6 +51,8 @@ const BACK: u8 = 5;
 const MENU: u8 = 6;
 const PAUSE: u8 = 7;
 const HOME: u8 = 8;
+const OFFSET_DOWN: u8 = 9;
+const OFFSET_UP: u8 = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -266,6 +268,8 @@ pub struct Session {
     debug: bool,
     latency_ms: f32,
     turns_ms: Vec<f32>,
+    /// Shifts every beat, in ms; set with the debug control on the title.
+    beat_offset_ms: f32,
     /// The next stone whose beat is not yet scheduled.
     beat_next: i32,
 }
@@ -336,6 +340,7 @@ impl Session {
             debug: false,
             latency_ms: 0.0,
             turns_ms: Vec::new(),
+            beat_offset_ms: read_offset(),
         };
         session.snap();
         let mut s = 1u32;
@@ -497,6 +502,8 @@ impl Session {
                     self.drill = "";
                 }
                 Some(SCORES) => self.phase = Phase::Scores,
+                Some(OFFSET_DOWN) => self.nudge_offset(-5.0),
+                Some(OFFSET_UP) => self.nudge_offset(5.0),
                 _ => {}
             },
             Phase::Scores => {
@@ -562,6 +569,16 @@ impl Session {
             }
             Action::None => {}
         }
+    }
+
+    /// The beat offset, in ms, for the audio to apply.
+    pub fn beat_offset_ms(&self) -> f32 {
+        self.beat_offset_ms
+    }
+
+    fn nudge_offset(&mut self, by: f32) {
+        self.beat_offset_ms = (self.beat_offset_ms + by).clamp(-100.0, 100.0);
+        write_offset(self.beat_offset_ms);
     }
 
     fn start_run(&mut self, cues: &mut Vec<Cue>) {
@@ -1508,6 +1525,14 @@ impl Session {
             let x = (w - bw) * 0.5;
             let stack = 52.0 * 3.0 + 14.0 * 2.0;
             let y = h - bottom - stack;
+            if self.debug {
+                // Debug: shift every beat earlier or later, in 5 ms steps.
+                let row = y - 120.0;
+                let label = format!("Beat offset {:+.0} ms", self.beat_offset_ms);
+                self.button(frame, OFFSET_DOWN, "-", x, row, 52.0, 44.0, false);
+                self.button(frame, OFFSET_UP, "+", x + bw - 52.0, row, 52.0, 44.0, false);
+                self.text(&mut frame.hud, &label, 20, w * 0.5, row + 10.0, CREAM, 1, 1.0);
+            }
             self.button(frame, START, "Start", x, y, bw, 52.0, true);
             self.button(frame, HOW, "How to play", x, y + 66.0, bw, 52.0, false);
             self.button(frame, SCORES, "Scores", x, y + 132.0, bw, 52.0, false);
@@ -1583,13 +1608,13 @@ impl Session {
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
             self.button(frame, HOME, "Home", x, by + 66.0, bw, 52.0, false);
         }
-        if self.debug {
+        if self.debug && self.phase != Phase::Title {
             // Turns at bends, in ms from the center (negative is early).
             let list: Vec<String> = self.turns_ms.iter().map(|ms| format!("{ms:+.0}")).collect();
             let avg = if self.turns_ms.is_empty() { 0.0 } else { self.turns_ms.iter().sum::<f32>() / self.turns_ms.len() as f32 };
             let line = format!("turns {}  avg {:+.0} ms", list.join(" "), avg);
             self.text(&mut frame.hud, &line, 16, w * 0.5, h - bottom - 46.0, CREAM, 1, 1.0);
-            let audio = format!("audio delay {:.0} ms", self.latency_ms);
+            let audio = format!("audio delay {:.0} ms  ·  beat offset {:+.0} ms", self.latency_ms, self.beat_offset_ms);
             self.text(&mut frame.hud, &audio, 16, w * 0.5, h - bottom - 24.0, CREAM, 1, 1.0);
         }
         if self.flash_a > 0.01 {
@@ -2037,6 +2062,36 @@ fn parse_save(raw: &str) -> Save {
         taught_jump: flags.get(1).copied().unwrap_or(0) != 0,
         taught_hold: flags.get(2).copied().unwrap_or(0) != 0,
         scores,
+    }
+}
+
+/// The beat offset is kept apart from the save, as a debug setting.
+fn read_offset() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item("hibana-beat-offset").ok().flatten())
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0)
+            .clamp(-100.0, 100.0)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0.0
+    }
+}
+
+fn write_offset(ms: f32) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = s.set_item("hibana-beat-offset", &format!("{ms}"));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = ms;
     }
 }
 

@@ -115,6 +115,9 @@ pub struct Audio {
     #[cfg(target_arch = "wasm32")]
     inner: Option<Web>,
     paused: bool,
+    /// Shifts every beat, in milliseconds; positive plays beats later. Set
+    /// from the debug control on the title screen.
+    beat_offset_ms: f32,
 }
 
 impl Audio {
@@ -123,7 +126,12 @@ impl Audio {
             #[cfg(target_arch = "wasm32")]
             inner: Web::new(),
             paused: false,
+            beat_offset_ms: 0.0,
         }
+    }
+
+    pub fn set_beat_offset(&mut self, ms: f32) {
+        self.beat_offset_ms = ms;
     }
 
     pub fn unlock(&mut self) {
@@ -155,16 +163,11 @@ impl Audio {
             }
             #[cfg(target_arch = "wasm32")]
             if let Some(web) = &self.inner {
-                web.play(*cue);
+                web.play(*cue, self.beat_offset_ms);
             }
         }
     }
 }
-
-/// Shifts every beat, in milliseconds; positive plays beats later. Tune it
-/// with the `?debug=1` readout: tapping on the beat should read about 0 ms.
-#[cfg(target_arch = "wasm32")]
-const BEAT_OFFSET_MS: f64 = 0.0;
 
 #[cfg(target_arch = "wasm32")]
 struct Web {
@@ -285,7 +288,7 @@ impl Web {
         let _ = src.stop_with_when(t + dur + 0.02);
     }
 
-    fn play(&self, cue: Cue) {
+    fn play(&self, cue: Cue, offset_ms: f32) {
         match cue {
             Cue::BeginRun | Cue::Title => {
                 self.cut_beats();
@@ -303,10 +306,10 @@ impl Web {
                 }
             }
             Cue::Stone { index, gate, delay } => {
-                // Play it at the crossing, shifted by BEAT_OFFSET_MS. The
+                // Play it at the crossing, shifted by the beat offset. The
                 // output delay browsers report is not trusted: a phone that
                 // reported 15 ms heard every beat 15 ms early once it was used.
-                let ahead = (delay as f64 + BEAT_OFFSET_MS / 1000.0).max(0.0);
+                let ahead = (delay as f64 + offset_ms as f64 / 1000.0).max(0.0);
                 self.ahead.set(ahead);
                 self.to_beats.set(true);
                 self.stone(index, gate);

@@ -122,6 +122,7 @@ impl App {
         if let Some(session) = &mut self.session {
             session.set_safe(top, bottom);
             let cues = session.update(dt, &self.edges);
+            self.audio.set_beat_offset(session.beat_offset_ms());
             self.audio.cues(&cues);
             session.paint(&mut self.frame, w, h);
             let alive = session.alive();
