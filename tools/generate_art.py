@@ -550,6 +550,22 @@ def make_moon() -> Image.Image:
     return out.resize((320, 320), Image.Resampling.LANCZOS)
 
 
+def make_vignette() -> Image.Image:
+    """Black that thickens toward the edges, clear in the middle. The game
+    lays it over the sky and hills, centered on the spark, as the dark
+    comes in between lanterns."""
+    import numpy as np
+
+    n = 256
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    r = np.sqrt(((xx + 0.5) / n * 2 - 1) ** 2 + ((yy + 0.5) / n * 2 - 1) ** 2)
+    t = np.clip((r - 0.30) / 0.65, 0, 1)
+    alpha = t * t * (3 - 2 * t)
+    black = np.zeros((n, n, 3), np.float32)
+    data = np.dstack([black, alpha])
+    return Image.fromarray((data * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
 def make_mote() -> Image.Image:
     w = h = 64
     px = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
@@ -1075,6 +1091,7 @@ def main() -> None:
     save(make_stone_rim(), "stone_rim.png")
     save(make_tether_face(), "tether_face.png")
     save(make_moon(), "moon.png")
+    save(make_vignette(), "vignette.png")
     save(make_lantern(False), "lantern_off.png")
     save(make_lantern(True), "lantern_on.png")
     save(make_mote(), "mote.png")
