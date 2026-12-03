@@ -1065,13 +1065,117 @@ def make_arch(lo, hi, edge) -> Image.Image:
     return out
 
 
-def save_site_icons(icon: Image.Image) -> None:
-    """The page icons, at the repository root. Browsers and iOS round them, so they are flat."""
-    SITE.mkdir(parents=True, exist_ok=True)
-    flat = Image.new("RGB", icon.size, (6, 7, 14))
-    flat.paste(icon, mask=icon.getchannel("A"))
+def make_site_icon(size: int = 1024) -> Image.Image:
+    """The site's icon: a small scene from the title screen. A zigzag of
+    stones over the night sky, the spark on its way to the bend with its
+    trail, a lit lantern over the far stone, and the moon. Built from the
+    game's own pictures in assets/sprites, so run after they are made."""
+    import numpy as np
+
+    S = size
+    img = Image.new("RGBA", (S, S))
+    # The night sky, with a few stars.
+    sky = np.zeros((S, S, 4), np.float32)
+    t = np.linspace(0, 1, S, dtype=np.float32)[:, None]
+    top, bottom = np.array([11, 18, 36]), np.array([6, 7, 14])
+    sky[..., :3] = (top[None, None, :] * (1 - t[..., None]) + bottom[None, None, :] * t[..., None]) / 255
+    sky[..., 3] = 1
+    img = Image.fromarray((np.clip(sky, 0, 1) * 255).astype(np.uint8), "RGBA")
+    d = ImageDraw.Draw(img)
+    rng = np.random.default_rng(4)
+    for _ in range(26):
+        x, y = rng.uniform(0, S), rng.uniform(0, S * 0.55)
+        r = rng.uniform(1.0, 2.4) * S / 1024
+        a = int(rng.uniform(90, 200))
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(230, 236, 255, a))
+
+    def sprite(name: str) -> Image.Image:
+        return Image.open(SPRITE / name).convert("RGBA")
+
+    def paste(im: Image.Image, center, width: float, alpha: float = 1.0, add: bool = False) -> None:
+        h = width * im.height / im.width
+        im = im.resize((max(1, int(width)), max(1, int(h))), Image.Resampling.LANCZOS)
+        if alpha < 1.0:
+            a = im.getchannel("A").point(lambda v: int(v * alpha))
+            im.putalpha(a)
+        pos = (int(center[0] - im.width / 2), int(center[1] - im.height / 2))
+        if add:
+            base = np.asarray(img, np.float32)
+            layer = np.zeros_like(base)
+            x0, y0 = pos
+            x1, y1 = x0 + im.width, y0 + im.height
+            src = np.asarray(im, np.float32)
+            sx0, sy0 = max(0, -x0), max(0, -y0)
+            x0c, y0c = max(0, x0), max(0, y0)
+            x1c, y1c = min(S, x1), min(S, y1)
+            sub = src[sy0:sy0 + (y1c - y0c), sx0:sx0 + (x1c - x0c)]
+            layer[y0c:y1c, x0c:x1c, :3] = sub[..., :3] * (sub[..., 3:4] / 255)
+            base[..., :3] = np.clip(base[..., :3] + layer[..., :3], 0, 255)
+            img.paste(Image.fromarray(base.astype(np.uint8), "RGBA"))
+        else:
+            img.alpha_composite(im, (max(0, pos[0]), max(0, pos[1])), (max(0, -pos[0]), max(0, -pos[1])))
+
+    # The moon, top left, with its glow.
+    paste(sprite("glow.png"), (S * 0.20, S * 0.17), S * 0.42, 0.35, add=True)
+    paste(sprite("moon.png"), (S * 0.20, S * 0.17), S * 0.17)
+
+    # Hills behind the stones, as on the title screen.
+    for name, tint, top_frac in (("ridge_far.png", (36, 54, 86), 0.50), ("ridge_near.png", (16, 22, 36), 0.62)):
+        ridge = sprite(name)
+        h = int(S * (1.0 - top_frac) + S * 0.1)
+        w = int(ridge.width * h / ridge.height)
+        ridge = ridge.resize((w, h), Image.Resampling.LANCZOS)
+        r, g_, b_, a_ = ridge.split()
+        tinted = Image.merge("RGBA", [r.point(lambda v, k=tint[0]: v * k // 255), g_.point(lambda v, k=tint[1]: v * k // 255), b_.point(lambda v, k=tint[2]: v * k // 255), a_])
+        left = (w - S) // 3
+        img.alpha_composite(tinted.crop((left, 0, left + S, h)), (0, int(S * top_frac)))
+
+    # The stones, in the game's view: one stone unit across is u pixels,
+    # and one unit deep is 0.625 u.
+    u = S * 0.19
+    path = [(0, 0), (1, 1), (2, 2), (1, 3), (0, 4)]
+    ox, oy = S * 0.5 - u, S * 0.86
+
+    def at(x: float, z: float):
+        return (ox + x * u, oy - z * u * 0.625)
+
+    tile = sprite("tile_night.png")
+    shadow = sprite("shadow.png")
+    for x, z in reversed(path):
+        c = at(x, z)
+        paste(shadow, (c[0], c[1] + u * 0.12), u * 2.6, 0.4)
+        paste(tile, c, u * 2.2)
+
+    # A lit lantern over the far stone.
+    far = at(*path[-1])
+    lantern = sprite("lantern_on.png")
+    lw = u * 0.32
+    lc = (far[0], far[1] - u * 0.10 - lw * 128 / 72 * 0.5 + lw * 128 / 72 * 0.17)
+    paste(sprite("glow.png"), lc, u * 1.4, 0.55, add=True)
+    paste(sprite("glow.png"), far, u * 1.5, 0.35, add=True)
+    paste(lantern, lc, lw)
+
+    # The trail and the spark, on its way to the bend.
+    a, b = at(*path[0]), at(1.55, 1.55)
+    trail = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    td = ImageDraw.Draw(trail)
+    lift = u * 0.08
+    td.line([(a[0], a[1] - lift), (b[0], b[1] - lift)], fill=(255, 150, 70, 110), width=int(u * 0.12))
+    td.line([(a[0], a[1] - lift), (b[0], b[1] - lift)], fill=(255, 236, 200, 230), width=int(u * 0.035))
+    img.alpha_composite(trail.filter(ImageFilter.GaussianBlur(u * 0.01)))
+    spark_at = (b[0], b[1] - lift - u * 0.06)
+    paste(sprite("glow.png"), spark_at, u * 1.8, 1.0, add=True)
+    paste(sprite("glow.png"), spark_at, u * 0.9, 0.8, add=True)
+    paste(sprite("spark.png"), spark_at, u * 0.95)
+    return img
+
+
+def save_site_icons() -> None:
+    """The page icons, at the repository root. Browsers and iOS round them,
+    so they are square and flat."""
+    big = make_site_icon(1024).convert("RGB")
     for name, side in (("favicon.png", 32), ("apple-touch-icon.png", 180)):
-        flat.resize((side, side), Image.Resampling.LANCZOS).save(SITE / name, "PNG", optimize=True)
+        big.resize((side, side), Image.Resampling.LANCZOS).save(SITE / name, "PNG", optimize=True)
         print(f"  {name:18} {side}x{side}")
 
 
@@ -1108,7 +1212,7 @@ def main() -> None:
     save(kanji, "kanji.png")
     for name, pal in PALETTES.items():
         save(make_arch(pal["lo"], pal["hi"], pal["edge"]), f"arch_{name}.png")
-    save_site_icons(make_icon(tile))
+    save_site_icons()
     build_preview(tile, spark, gem, ring, ridge_far, ridge_near, mist, kanji)
 
 

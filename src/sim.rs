@@ -153,6 +153,8 @@ pub struct Run {
     pub bonus: i32,
     pub combo: i32,
     pub perfects: i32,
+    /// The most Perfects in a row this run.
+    pub max_combo: i32,
     pub gem_filled: [bool; GEM_KINDS],
     pub next_index: i32,
     pub death_reason: Death,
@@ -212,6 +214,7 @@ impl Run {
             bonus: 0,
             combo: 0,
             perfects: 0,
+            max_combo: 0,
             gem_filled: [false; GEM_KINDS],
             next_index: 1,
             death_reason: Death::Edge,
@@ -667,6 +670,7 @@ impl Run {
         self.flip_valid = false;
         if dist <= PERFECT_DIST {
             self.combo += 1;
+            self.max_combo = self.max_combo.max(self.combo);
             self.perfects += 1;
             events.push(Event::Perfect {
                 combo: self.combo,
