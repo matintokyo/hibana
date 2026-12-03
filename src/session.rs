@@ -17,7 +17,8 @@ const ROSE: [f32; 4] = [1.0, 0.690, 0.537, 1.0];
 
 /// Light, in stones from the last lantern. The whole scene is lit to
 /// `LANTERN_FULL`, then darkens until `LANTERN_REACH`, so the stretch before
-/// the next lantern is dark. Stones darken to `AMBIENT`; the sky and hills
+/// the next lantern is dark. Stones darken to `AMBIENT_NEAR` near the spark
+/// and `AMBIENT_EDGE` toward the edges; the sky and hills
 /// only to `SKY_FLOOR`. The spark lights the stones right around it, and the
 /// lantern just passed lights its neighbors, so the next bend can be read.
 const LANTERN_FULL: f32 = 5.0;
@@ -28,7 +29,6 @@ const SPARK_FULL: f32 = 2.6;
 const SPARK_REACH: f32 = 4.8;
 /// How bright the spark's own light is in full darkness. Near a lantern it is 1.
 const SPARK_DARK: f32 = 0.46;
-const AMBIENT: f32 = 0.17;
 /// In the dark, stones near the spark keep `AMBIENT_NEAR` of their light,
 /// fading to `AMBIENT_EDGE` toward the screen's edges, so the track ahead
 /// can be read while the edges close in. Distances are shares of the
@@ -56,6 +56,9 @@ const LANTERN_FOOT: f32 = 42.0;
 const START: u8 = 1;
 const HOW: u8 = 2;
 const SCORES: u8 = 3;
+const TAB_SCORE: u8 = 11;
+const TAB_COMBO: u8 = 12;
+const TAB_GATE: u8 = 13;
 const NEXT: u8 = 4;
 const BACK: u8 = 5;
 const MENU: u8 = 6;
@@ -195,9 +198,37 @@ struct Hold {
     live: bool,
 }
 
+/// A finished run, as kept for the High Scores lists.
+#[derive(Clone, Copy)]
+struct Entry {
+    score: i32,
+    combo: i32,
+    gate: i32,
+    at: u64,
+}
+
+impl Entry {
+    /// The value a High Scores list sorts by: 0 score, 1 combo, 2 gate.
+    fn by(&self, tab: u8) -> i32 {
+        match tab {
+            1 => self.combo,
+            2 => self.gate,
+            _ => self.score,
+        }
+    }
+}
+
+/// A list's top runs, best first, newest first among equals.
+fn ranked(entries: &[Entry], tab: u8) -> Vec<Entry> {
+    let mut list = entries.to_vec();
+    list.sort_by(|a, b| b.by(tab).cmp(&a.by(tab)).then(b.at.cmp(&a.at)));
+    list.truncate(10);
+    list
+}
+
 struct Save {
     best: i32,
-    scores: Vec<(i32, u64)>,
+    scores: Vec<Entry>,
 }
 
 pub struct Session {
@@ -216,7 +247,9 @@ pub struct Session {
     dying_t: f32,
     flip_lock: f32,
     best: i32,
-    scores: Vec<(i32, u64)>,
+    scores: Vec<Entry>,
+    /// Which High Scores list is shown: by score, best combo, or gate.
+    scores_tab: u8,
     drill: &'static str,
     lesson: usize,
     lesson_done: bool,
@@ -224,7 +257,10 @@ pub struct Session {
     drill_retry: f32,
     final_score: i32,
     final_reason: crate::sim::Death,
-    final_perfects: i32,
+    final_combo: i32,
+    /// Which of the run's best combo and gate beat every earlier run.
+    new_combo: bool,
+    new_gate: bool,
     final_gate: i32,
     final_bonus: i32,
     showed_new: bool,
@@ -286,6 +322,7 @@ impl Session {
             flip_lock: 0.0,
             best: save.best,
             scores: save.scores,
+            scores_tab: 0,
             drill: "",
             lesson: 0,
             lesson_done: false,
@@ -293,7 +330,9 @@ impl Session {
             drill_retry: 0.0,
             final_score: 0,
             final_reason: crate::sim::Death::Edge,
-            final_perfects: 0,
+            final_combo: 0,
+            new_combo: false,
+            new_gate: false,
             final_gate: 1,
             final_bonus: 0,
             showed_new: false,
@@ -484,14 +523,19 @@ impl Session {
                     self.lesson_done = false;
                     self.drill = "";
                 }
-                Some(SCORES) => self.phase = Phase::Scores,
+                Some(SCORES) => {
+                    self.phase = Phase::Scores;
+                    self.scores_tab = 0;
+                }
                 _ => {}
             },
-            Phase::Scores => {
-                if self.hit(pos) == Some(BACK) {
-                    self.show_title(cues);
-                }
-            }
+            Phase::Scores => match self.hit(pos) {
+                Some(BACK) => self.show_title(cues),
+                Some(TAB_SCORE) => self.scores_tab = 0,
+                Some(TAB_COMBO) => self.scores_tab = 1,
+                Some(TAB_GATE) => self.scores_tab = 2,
+                _ => {}
+            },
             Phase::Tutorial => {
                 if self.drill.is_empty() {
                     if self.hit(pos) == Some(BACK) {
@@ -730,7 +774,7 @@ impl Session {
                         self.dying_t = 0.0;
                         self.final_score = self.run.score;
                         self.final_reason = reason;
-                        self.final_perfects = self.run.perfects;
+                        self.final_combo = self.run.max_combo;
                         self.final_gate = self.run.gate + 1;
                         self.final_bonus = self.run.bonus;
                         self.trauma = 0.92;
@@ -746,11 +790,23 @@ impl Session {
 
     fn reveal(&mut self, cues: &mut Vec<Cue>) {
         let previous = self.best;
+        let best_combo = self.scores.iter().map(|e| e.combo).max().unwrap_or(0);
+        let best_gate = self.scores.iter().map(|e| e.gate).max().unwrap_or(0);
+        self.new_combo = self.final_score > 0 && self.final_combo > best_combo;
+        self.new_gate = self.final_score > 0 && self.final_gate > best_gate && !self.scores.is_empty();
         if self.final_score > 0 {
-            self.scores.push((self.final_score, now_ms() / 1000));
-            self.scores.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-            self.scores.truncate(10);
-            self.best = self.scores.first().map(|s| s.0).unwrap_or(self.best);
+            self.scores.push(Entry { score: self.final_score, combo: self.final_combo, gate: self.final_gate, at: now_ms() / 1000 });
+            // Keep every run that is in the top 10 of any of the three lists.
+            let mut keep: Vec<Entry> = Vec::new();
+            for tab in 0..3 {
+                for e in ranked(&self.scores, tab) {
+                    if !keep.iter().any(|k| k.at == e.at && k.score == e.score) {
+                        keep.push(e);
+                    }
+                }
+            }
+            self.scores = keep;
+            self.best = self.scores.iter().map(|e| e.score).max().unwrap_or(0);
         }
         self.showed_new = self.final_score > previous && self.final_score > 0;
         store_save(&self.save_now());
@@ -920,7 +976,7 @@ impl Session {
         matches!(self.phase, Phase::Play | Phase::Paused | Phase::Dying)
     }
 
-    /// How lit a point on the track is, from `AMBIENT` to 1.
+    /// How lit a point on the track is, from `AMBIENT_EDGE` to 1.
     fn light_at(&self, x: f32, z: f32) -> f32 {
         if !self.dark() {
             return 1.0;
@@ -1526,14 +1582,28 @@ impl Session {
         if self.phase == Phase::Scores {
             self.dim(frame, 0.42);
             self.text(&mut frame.hud, "High Scores", 32, w * 0.5, top + 16.0, CREAM, 1, 1.0);
+            // Three lists: by score, by best combo, by gate reached.
+            let tabs = [(TAB_SCORE, "Score"), (TAB_COMBO, "Combo"), (TAB_GATE, "Gate")];
+            let tw = ((w - 48.0) / 3.0).min(110.0);
+            let tx = (w - tw * 3.0 - 16.0) * 0.5;
+            for (k, (id, label)) in tabs.iter().enumerate() {
+                self.button(frame, *id, label, tx + k as f32 * (tw + 8.0), top + 62.0, tw, 40.0, k as u8 == self.scores_tab);
+            }
             if self.scores.is_empty() {
-                self.text(&mut frame.hud, "No runs yet", 20, w * 0.5, top + 80.0, [CREAM[0], CREAM[1], CREAM[2], 0.7], 1, 1.0);
+                self.text(&mut frame.hud, "No runs yet", 20, w * 0.5, top + 130.0, [CREAM[0], CREAM[1], CREAM[2], 0.7], 1, 1.0);
             } else {
-                let rows: Vec<(i32, u64)> = self.scores.iter().take(10).copied().collect();
-                for (i, (n, at)) in rows.iter().enumerate() {
-                    let y = top + 78.0 + i as f32 * 32.0;
-                    self.text(&mut frame.hud, &format!("{n}"), 20, 36.0, y, GOLD, 0, 1.0);
-                    self.text(&mut frame.hud, &stamp(*at), 16, w - 36.0, y + 2.0, [CREAM[0], CREAM[1], CREAM[2], 0.65], 2, 1.0);
+                let tab = self.scores_tab;
+                let dim = [CREAM[0], CREAM[1], CREAM[2], 0.6];
+                for (i, e) in ranked(&self.scores, tab).iter().enumerate() {
+                    let y = top + 124.0 + i as f32 * 34.0;
+                    let (main, rest) = match tab {
+                        1 => (format!("×{}", e.combo), format!("{}  ·  Gate {}", e.score, e.gate)),
+                        2 => (format!("Gate {}", e.gate), format!("{}  ·  ×{}", e.score, e.combo)),
+                        _ => (format!("{}", e.score), format!("×{}  ·  Gate {}", e.combo, e.gate)),
+                    };
+                    self.text(&mut frame.hud, &main, 20, 32.0, y, GOLD, 0, 1.0);
+                    self.text(&mut frame.hud, &rest, 16, w * 0.5 + 8.0, y + 2.0, dim, 1, 1.0);
+                    self.text(&mut frame.hud, &stamp(e.at), 16, w - 32.0, y + 2.0, dim, 2, 1.0);
                 }
             }
             let bw = (w - 80.0).min(240.0);
@@ -1551,14 +1621,18 @@ impl Session {
                 self.text(&mut frame.hud, "NEW BEST", 20, w * 0.5, y + 34.0, GOLD, 1, 1.0);
             }
             self.text(&mut frame.hud, &self.final_score.to_string(), 64, w * 0.5, y + 70.0, CREAM, 1, 1.0);
-            let mut meta = format!("Gate {}", self.final_gate);
-            if self.final_perfects > 0 {
-                meta.push_str(&format!("  ·  {} perfect", self.final_perfects));
+            // The run's best combo and the gate it reached, gold when a record.
+            let dim = [CREAM[0], CREAM[1], CREAM[2], 0.65];
+            let combo = format!("×{}", self.final_combo);
+            let gate = format!("{}", self.final_gate);
+            let stats = [(w * 0.32, combo, "BEST COMBO", self.new_combo), (w * 0.68, gate, "GATE", self.new_gate)];
+            for (cx, value, label, record) in stats {
+                self.text(&mut frame.hud, &value, 32, cx, y + 148.0, if record { GOLD } else { CREAM }, 1, 1.0);
+                self.text(&mut frame.hud, label, 16, cx, y + 190.0, dim, 1, 1.0);
             }
             if self.final_bonus > 0 {
-                meta.push_str(&format!("  ·  Bonus lost: {}", self.final_bonus));
+                self.text(&mut frame.hud, &format!("Bonus lost: {}", self.final_bonus), 16, w * 0.5, y + 226.0, dim, 1, 1.0);
             }
-            self.text(&mut frame.hud, &meta, 16, w * 0.5, y + 150.0, [CREAM[0], CREAM[1], CREAM[2], 0.75], 1, 1.0);
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
             self.button(frame, HOME, "Home", x, by + 66.0, bw, 52.0, false);
         }
@@ -1943,35 +2017,34 @@ fn store_save(save: &Save) {
 }
 
 fn format_save(save: &Save) -> String {
-    let mut out = format!("{SAVE_VERSION}\n{}\n{}\n", save.best, save.scores.len());
-    for (n, at) in &save.scores {
-        out.push_str(&format!("{n} {at}\n"));
+    let mut out = format!("{SAVE_VERSION}\n{}\n", save.scores.len());
+    for e in &save.scores {
+        out.push_str(&format!("{} {} {} {}\n", e.score, e.combo, e.gate, e.at));
     }
     out
 }
 
 /// While the game is in development, a save from another version is
 /// discarded rather than converted.
-const SAVE_VERSION: &str = "3";
+const SAVE_VERSION: &str = "4";
 
 fn parse_save(raw: &str) -> Save {
     let mut lines = raw.lines();
     if lines.next() != Some(SAVE_VERSION) {
         lines = "".lines();
     }
-    let best = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let n: usize = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut scores = Vec::new();
     for _ in 0..n {
-        if let Some(line) = lines.next() {
-            let mut p = line.split_whitespace();
-            let a = p.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-            let b = p.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-            if a > 0 {
-                scores.push((a, b));
+        let Some(line) = lines.next() else { break };
+        let v: Vec<u64> = line.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+        if let [score, combo, gate, at] = v[..] {
+            if score > 0 {
+                scores.push(Entry { score: score as i32, combo: combo as i32, gate: gate as i32, at });
             }
         }
     }
+    let best = scores.iter().map(|e| e.score).max().unwrap_or(0);
     Save { best, scores }
 }
 
@@ -1999,5 +2072,39 @@ fn write_store(text: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = std::fs::write("hibana.save", text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(score: i32, combo: i32, gate: i32, at: u64) -> Entry {
+        Entry { score, combo, gate, at }
+    }
+
+    #[test]
+    fn a_save_reads_back_what_was_written() {
+        let save = Save { best: 340, scores: vec![entry(120, 5, 2, 10), entry(340, 2, 3, 20)] };
+        let back = parse_save(&format_save(&save));
+        assert_eq!(back.best, 340);
+        assert_eq!(back.scores.len(), 2);
+        assert_eq!((back.scores[1].score, back.scores[1].combo, back.scores[1].gate, back.scores[1].at), (340, 2, 3, 20));
+    }
+
+    #[test]
+    fn a_save_from_another_version_is_discarded() {
+        let back = parse_save("3\n120 1\n");
+        assert!(back.scores.is_empty());
+        assert_eq!(back.best, 0);
+    }
+
+    #[test]
+    fn each_list_sorts_by_its_own_value() {
+        let runs = [entry(120, 5, 2, 10), entry(340, 2, 3, 20), entry(80, 9, 1, 30)];
+        let first = |tab: u8| ranked(&runs, tab)[0].at;
+        assert_eq!(first(0), 20, "by score");
+        assert_eq!(first(1), 30, "by best combo");
+        assert_eq!(first(2), 20, "by gate");
     }
 }
