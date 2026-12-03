@@ -137,3 +137,42 @@ fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 fn mul(a: [f32; 2], s: f32) -> [f32; 2] {
     [a[0] * s, a[1] * s]
 }
+
+/// A bend's Perfect zone on the stone: a soft filled disk with a bright
+/// ring at `radius` around `center`, in stone units. It breathes with `pulse`.
+pub fn zone(center: [f32; 2], radius: f32, fade: f32, pulse: f32) -> Vec<PlaneVert> {
+    if fade < 0.05 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(48 * 9);
+    let steps = 48;
+    let fill = [1.0, 0.86, 0.52, (0.16 + 0.10 * pulse) * fade];
+    let edge = [1.0, 0.92, 0.70, (0.65 + 0.3 * pulse) * fade];
+    let clear = [edge[0], edge[1], edge[2], 0.0];
+    let flat = [0.0; 4];
+    let half = 0.022;
+    let soft = 0.02;
+    for k in 0..steps {
+        let a0 = std::f32::consts::TAU * k as f32 / steps as f32;
+        let a1 = std::f32::consts::TAU * (k + 1) as f32 / steps as f32;
+        let at = |a: f32, r: f32| [center[0] + a.cos() * r, center[1] + a.sin() * r];
+        let v = |p: [f32; 2], c: [f32; 4]| PlaneVert { xz: p, color: c, line: flat };
+        // The fill.
+        out.push(v(center, fill));
+        out.push(v(at(a0, radius - half), fill));
+        out.push(v(at(a1, radius - half), fill));
+        // The ring, with soft edges inside and out.
+        let rows = [(radius - half - soft, clear), (radius - half, edge), (radius + half, edge), (radius + half + soft, clear)];
+        for w in 0..3 {
+            let (r0, c0) = rows[w];
+            let (r1, c1) = rows[w + 1];
+            out.push(v(at(a0, r0), c0));
+            out.push(v(at(a1, r0), c0));
+            out.push(v(at(a1, r1), c1));
+            out.push(v(at(a0, r0), c0));
+            out.push(v(at(a1, r1), c1));
+            out.push(v(at(a0, r1), c1));
+        }
+    }
+    out
+}
