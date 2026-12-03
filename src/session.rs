@@ -33,10 +33,10 @@ const SPARK_DARK: f32 = 0.46;
 /// fading to `AMBIENT_EDGE` toward the screen's edges, so the track ahead
 /// can be read while the edges close in. Distances are shares of the
 /// screen's height, measured from the spark.
-const AMBIENT_NEAR: f32 = 0.34;
+const AMBIENT_NEAR: f32 = 0.55;
 const AMBIENT_EDGE: f32 = 0.06;
-const AMBIENT_INNER: f32 = 0.22;
-const AMBIENT_OUTER: f32 = 0.62;
+const AMBIENT_INNER: f32 = 0.28;
+const AMBIENT_OUTER: f32 = 0.66;
 /// How dark the edges of the sky and hills get in full darkness.
 const VIGNETTE: f32 = 0.85;
 /// How far ahead, in seconds, beats are scheduled before the spark reaches them.
