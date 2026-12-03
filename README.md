@@ -53,7 +53,7 @@ The spark always moves forward and to one side at the same speed. A tap switches
 
 Rifts and Tethers appear more often at each gate, up to a limit.
 
-The first bend is marked **TAP**, the first Rift **JUMP**, and the first Tether **HOLD** and **RELEASE**. Each mark stops once you have cleared one, and that is remembered.
+Every run, the first two bends show their Perfect zone on the stone with **TAP** above it, the first Rift is marked **JUMP**, and the first Tether **HOLD** and **RELEASE**.
 
 When a run ends, the result screen names the cause: Too soon, Too late, Off the edge, Into the Rift, or Tether broke.
 
@@ -81,7 +81,7 @@ The title screen's How to play shows six short cards, then three practice runs a
 
 ## Saves
 
-The best score, the ten highest scores, and which marks you have cleared are kept in the browser's local storage under `hibana`. The save is versioned; scores from before the lantern bonus are not kept. The native build keeps them in a `hibana.save` file in the folder it runs from.
+The best score and the ten highest scores are kept in the browser's local storage under `hibana`. The save is versioned, and while the game is in development a save from another version is simply discarded. The native build keeps them in a `hibana.save` file in the folder it runs from.
 
 ## Build
 

@@ -10,7 +10,7 @@ pub const MAX_SPEED: f32 = 5.15;
 pub const BASE_SPEED: f32 = 2.22;
 pub const GATE_SPEEDS: [f32; 7] = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15];
 pub const GATE_BARS: [i32; 7] = [1, 2, 4, 6, 8, 12, 16];
-pub const PERFECT_DIST: f32 = 0.34;
+pub const PERFECT_DIST: f32 = 0.26;
 pub const NEAR_DIST: f32 = 0.52;
 pub const LOOKAHEAD: f32 = 16.0;
 pub const SUBSTEP: f32 = 0.004;
@@ -51,9 +51,6 @@ pub enum Event {
     Near { x: f32, z: f32 },
     /// A bend off center reset a multiplier above zero.
     Break { x: f32, z: f32 },
-    /// A turn at a bend: how far along the track from the bend's center it
-    /// happened, in stone units. Negative is before the center.
-    Turn { dz: f32 },
     Gem { x: f32, z: f32, color: i32, fresh: bool, set: bool },
     Hop,
     Line,
@@ -663,16 +660,10 @@ impl Run {
         }
     }
 
+    /// Scores a turn already found to fit bend `p`: a Perfect near its center,
+    /// otherwise the multiplier is lost.
     fn score_corner(&mut self, p: &Platform, events: &mut Vec<Event>) {
-        let matched = self.flip_valid
-            && (self.flip_z - p.z).abs() <= p.r * 0.72
-            && self.lat * p.exit > 0.0;
-        if !matched {
-            self.reset_combo(p, events);
-            return;
-        }
         let dist = ((self.flip_x - p.x).powi(2) + (self.flip_z - p.z).powi(2)).sqrt();
-        events.push(Event::Turn { dz: self.flip_z - p.z });
         self.flip_valid = false;
         if dist <= PERFECT_DIST {
             self.combo += 1;
