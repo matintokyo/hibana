@@ -29,11 +29,21 @@ const SPARK_REACH: f32 = 4.8;
 /// How bright the spark's own light is in full darkness. Near a lantern it is 1.
 const SPARK_DARK: f32 = 0.46;
 const AMBIENT: f32 = 0.17;
+/// In the dark, stones near the spark keep `AMBIENT_NEAR` of their light,
+/// fading to `AMBIENT_EDGE` toward the screen's edges, so the track ahead
+/// can be read while the edges close in. Distances are shares of the
+/// screen's height, measured from the spark.
+const AMBIENT_NEAR: f32 = 0.34;
+const AMBIENT_EDGE: f32 = 0.06;
+const AMBIENT_INNER: f32 = 0.22;
+const AMBIENT_OUTER: f32 = 0.62;
+/// How dark the edges of the sky and hills get in full darkness.
+const VIGNETTE: f32 = 0.85;
 /// How far ahead, in seconds, beats are scheduled before the spark reaches them.
 const BEAT_AHEAD: f32 = 0.12;
 /// Seconds a banked bonus takes to fly from its lantern into the score.
 const FLY_TIME: f32 = 0.6;
-const SKY_FLOOR: f32 = 0.38;
+const SKY_FLOOR: f32 = 0.50;
 /// The moon's radius, as a share of the screen's height.
 const MOON_RADIUS: f32 = 0.045;
 /// The lantern picture's size on screen, before the camera zoom.
@@ -915,7 +925,12 @@ impl Session {
         if !self.dark() {
             return 1.0;
         }
-        let scene = AMBIENT + (1.0 - AMBIENT) * self.env;
+        // Darker toward the screen's edges than around the spark.
+        let at = self.project(x, z);
+        let spark = self.project(self.run.px, self.run.pz);
+        let off = ((at[0] - spark[0]).powi(2) + (at[1] - spark[1]).powi(2)).sqrt() / self.view_h;
+        let floor = AMBIENT_NEAR + (AMBIENT_EDGE - AMBIENT_NEAR) * smooth(AMBIENT_INNER, AMBIENT_OUTER, off);
+        let scene = floor + (1.0 - floor) * self.env;
         let lantern = 1.0 - smooth(LANTERN_NEAR, LANTERN_NEAR_REACH, (z - self.light_z).abs());
         let d = ((x - self.run.px).powi(2) + (z - self.run.pz).powi(2)).sqrt();
         // The spark is a small light: in the dark it shows the next stones, dimly.
@@ -1038,6 +1053,14 @@ impl Session {
         self.sprite(&mut frame.back, TEX_PROPS, false, moon_at, [side, side], self.prop("moon"), moon_tint, 0.0, 0.0, 0.0);
         self.ridges(frame, false, dim(act.far, sky), self.view_h * 0.40, self.view_h - self.view_h * 0.52 - self.view_h * 0.10, 16.0);
         self.ridges(frame, true, dim(act.near, sky), self.view_h * 0.52, self.view_h - self.view_h * 0.52, 30.0);
+        // As the dark comes in, the edges of the sky and hills close in
+        // around the spark.
+        if self.dark() && self.env < 0.999 {
+            let center = self.project(self.run.px, self.run.pz);
+            let reach = (self.view_h * 0.8).max(self.view_w * 0.6);
+            let a = VIGNETTE * (1.0 - self.env);
+            self.sprite(&mut frame.back, TEX_PROPS, false, center, [reach * 2.0, reach * 2.0], self.prop("vignette"), [1.0, 1.0, 1.0, a], 0.0, 0.0, 0.0);
+        }
         let mist_c = [act.mist[0] * sky, act.mist[1] * sky, act.mist[2] * sky, 0.16];
         let mw = self.view_w * 1.35;
         self.sprite(&mut frame.back, TEX_MIST, false, [self.view_w * 0.5 + (self.time * 0.15).sin() * 12.0, self.view_h * 0.82], [mw, mw * 0.28], [0.0, 0.0, 1.0, 1.0], mist_c, 0.0, 0.0, 0.0);
