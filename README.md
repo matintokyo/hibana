@@ -55,7 +55,7 @@ Rifts and Tethers appear more often at each gate, up to a limit.
 
 Every run, the first two bends show their Perfect zone on the stone with **TAP** above it, the first Rift is marked **JUMP**, and the first Tether **HOLD** and **RELEASE**.
 
-When a run ends, the result screen names the cause: Too soon, Too late, Off the edge, Into the Rift, or Tether broke.
+When a run ends, the result screen names the cause (Too soon, Too late, Off the edge, Into the Rift, or Tether broke) and shows the score, the run's best combo (the most Perfects in a row), and the gate reached. Each is gold when it beats every earlier run.
 
 ## Scoring
 
@@ -65,7 +65,7 @@ The score rises by 1 with every stone. Bigger points build up in the **lantern b
 - A veer through the middle of a bend is a **Perfect**. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to ×0. The multiplier carries from one lantern to the next.
 - At each lantern, the bonus times the multiplier flies into your score, and the bonus starts again from 0. At ×0, it adds nothing.
 - A **gem** adds 50 to the bonus. There are seven colors, shown as sockets under the bonus. Collecting all seven adds 1000 straight to the score, then the set clears.
-- If the run ends between lanterns, the bonus is lost, but the points for the stones you crossed stay. The result screen shows the bonus lost.
+- If the run ends between lanterns, the bonus is lost, but the points for the stones you crossed stay.
 
 The score turns gold when you pass your best.
 
@@ -81,7 +81,7 @@ The title screen's How to play shows six short cards, then three practice runs a
 
 ## Saves
 
-The best score and the ten highest scores are kept in the browser's local storage under `hibana`. The save is versioned, and while the game is in development a save from another version is simply discarded. The native build keeps them in a `hibana.save` file in the folder it runs from.
+Each run's score, best combo and gate are kept in the browser's local storage under `hibana`. High Scores has a tab for each, listing the top ten runs by that value. The save is versioned, and while the game is in development a save from another version is simply discarded. The native build keeps them in a `hibana.save` file in the folder it runs from.
 
 ## Build
 

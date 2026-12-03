@@ -262,7 +262,6 @@ pub struct Session {
     new_combo: bool,
     new_gate: bool,
     final_gate: i32,
-    final_bonus: i32,
     showed_new: bool,
     ignite: HashMap<i32, f32>,
     bits: Vec<Bit>,
@@ -334,7 +333,6 @@ impl Session {
             new_combo: false,
             new_gate: false,
             final_gate: 1,
-            final_bonus: 0,
             showed_new: false,
             ignite: HashMap::new(),
             bits: Vec::new(),
@@ -776,7 +774,6 @@ impl Session {
                         self.final_reason = reason;
                         self.final_combo = self.run.max_combo;
                         self.final_gate = self.run.gate + 1;
-                        self.final_bonus = self.run.bonus;
                         self.trauma = 0.92;
                         self.flash_a = 0.62;
                         let at = self.project(self.run.px, self.run.pz);
@@ -1629,9 +1626,6 @@ impl Session {
             for (cx, value, label, record) in stats {
                 self.text(&mut frame.hud, &value, 32, cx, y + 148.0, if record { GOLD } else { CREAM }, 1, 1.0);
                 self.text(&mut frame.hud, label, 16, cx, y + 190.0, dim, 1, 1.0);
-            }
-            if self.final_bonus > 0 {
-                self.text(&mut frame.hud, &format!("Bonus lost: {}", self.final_bonus), 16, w * 0.5, y + 226.0, dim, 1, 1.0);
             }
             self.button(frame, START, "Retry", x, by, bw, 52.0, true);
             self.button(frame, HOME, "Home", x, by + 66.0, bw, 52.0, false);
