@@ -33,17 +33,17 @@ const SPARK_DARK: f32 = 0.46;
 /// fading to `AMBIENT_EDGE` toward the screen's edges, so the track ahead
 /// can be read while the edges close in. Distances are shares of the
 /// screen's height, measured from the spark.
-const AMBIENT_NEAR: f32 = 0.68;
-const AMBIENT_EDGE: f32 = 0.18;
+const AMBIENT_NEAR: f32 = 0.80;
+const AMBIENT_EDGE: f32 = 0.35;
 const AMBIENT_INNER: f32 = 0.28;
 const AMBIENT_OUTER: f32 = 0.66;
 /// How dark the edges of the sky and hills get in full darkness.
-const VIGNETTE: f32 = 0.60;
+const VIGNETTE: f32 = 0.40;
 /// How far ahead, in seconds, beats are scheduled before the spark reaches them.
 const BEAT_AHEAD: f32 = 0.12;
 /// Seconds a banked bonus takes to fly from its lantern into the score.
 const FLY_TIME: f32 = 0.6;
-const SKY_FLOOR: f32 = 0.62;
+const SKY_FLOOR: f32 = 0.75;
 /// The moon's radius, as a share of the screen's height.
 const MOON_RADIUS: f32 = 0.045;
 /// The lantern picture's size on screen, before the camera zoom.
