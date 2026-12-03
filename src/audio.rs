@@ -115,9 +115,6 @@ pub struct Audio {
     #[cfg(target_arch = "wasm32")]
     inner: Option<Web>,
     paused: bool,
-    /// Shifts every beat, in milliseconds; positive plays beats later. Set
-    /// from the debug control on the title screen.
-    beat_offset_ms: f32,
 }
 
 impl Audio {
@@ -126,28 +123,16 @@ impl Audio {
             #[cfg(target_arch = "wasm32")]
             inner: Web::new(),
             paused: false,
-            beat_offset_ms: 0.0,
         }
     }
 
-    pub fn set_beat_offset(&mut self, ms: f32) {
-        self.beat_offset_ms = ms;
-    }
+
 
     pub fn unlock(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(web) = &self.inner {
             web.unlock();
         }
-    }
-
-    /// The audio output delay the browser reports, in milliseconds.
-    pub fn latency_ms(&self) -> f32 {
-        #[cfg(target_arch = "wasm32")]
-        if let Some(web) = &self.inner {
-            return (web.output_latency() * 1000.0) as f32;
-        }
-        0.0
     }
 
     pub fn cues(&mut self, cues: &[Cue]) {
@@ -163,7 +148,7 @@ impl Audio {
             }
             #[cfg(target_arch = "wasm32")]
             if let Some(web) = &self.inner {
-                web.play(*cue, self.beat_offset_ms);
+                web.play(*cue);
             }
         }
     }
@@ -239,17 +224,6 @@ impl Web {
         }
     }
 
-    /// How long the browser takes to get sound out of the speaker, in seconds.
-    fn output_latency(&self) -> f64 {
-        let read = |key: &str| {
-            js_sys::Reflect::get(&self.ctx, &key.into())
-                .ok()
-                .and_then(|v| v.as_f64())
-                .filter(|v| v.is_finite() && *v >= 0.0)
-        };
-        read("outputLatency").or_else(|| read("baseLatency")).unwrap_or(0.0).min(0.25)
-    }
-
     fn unlock(&self) {
         if self.ctx.state() == web_sys::AudioContextState::Suspended {
             let _ = self.ctx.resume();
@@ -288,7 +262,7 @@ impl Web {
         let _ = src.stop_with_when(t + dur + 0.02);
     }
 
-    fn play(&self, cue: Cue, offset_ms: f32) {
+    fn play(&self, cue: Cue) {
         match cue {
             Cue::BeginRun | Cue::Title => {
                 self.cut_beats();
@@ -306,10 +280,8 @@ impl Web {
                 }
             }
             Cue::Stone { index, gate, delay } => {
-                // Play it at the crossing, shifted by the beat offset. The
-                // output delay browsers report is not trusted: a phone that
-                // reported 15 ms heard every beat 15 ms early once it was used.
-                let ahead = (delay as f64 + offset_ms as f64 / 1000.0).max(0.0);
+                // Play it at the crossing.
+                let ahead = (delay as f64).max(0.0);
                 self.ahead.set(ahead);
                 self.to_beats.set(true);
                 self.stone(index, gate);

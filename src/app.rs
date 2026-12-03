@@ -59,7 +59,7 @@ impl App {
             frame: Frame::new(),
             gpu_rx: None,
             last: None,
-            edges: Edges { down: false, up: false, pos: [0.0, 0.0], escape: false, bot: wants_bot(), hidden: false, down_ago: 0.0, debug: wants("debug=1"), latency_ms: 0.0 },
+            edges: Edges { down: false, up: false, pos: [0.0, 0.0], escape: false, bot: wants_bot(), hidden: false, down_ago: 0.0 },
             down_at: None,
             pointer: [0.0, 0.0],
             frames: 0,
@@ -116,13 +116,11 @@ impl App {
         self.edges.hidden = page_hidden();
         self.edges.pos = self.pointer;
         self.edges.down_ago = self.down_at.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0);
-        self.edges.latency_ms = self.audio.latency_ms();
         let (w, h) = self.logical();
         let (top, bottom) = safe_insets();
         if let Some(session) = &mut self.session {
             session.set_safe(top, bottom);
             let cues = session.update(dt, &self.edges);
-            self.audio.set_beat_offset(session.beat_offset_ms());
             self.audio.cues(&cues);
             session.paint(&mut self.frame, w, h);
             let alive = session.alive();
@@ -289,21 +287,6 @@ impl ApplicationHandler for App {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
-    }
-}
-
-/// Whether the page's address asks for something, like `debug=1`.
-fn wants(flag: &str) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        web_sys::window()
-            .and_then(|w| w.location().search().ok())
-            .map(|s| s.contains(flag))
-            .unwrap_or(false)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::env::args().any(|a| a == format!("--{}", flag.trim_end_matches("=1")))
     }
 }
 
