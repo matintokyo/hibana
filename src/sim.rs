@@ -184,6 +184,16 @@ pub struct Run {
     flip_z: f32,
     flip_valid: bool,
     pending_death: Option<Death>,
+    /// A bend the spark has passed the center of without turning yet. It
+    /// stays open until the end of its window; a turn in time is judged
+    /// against it. The flag is whether missing it counts as a miss (a fork's
+    /// split is optional).
+    open_bend: Option<(Platform, bool)>,
+    /// The last bend judged, so it is not judged twice.
+    judged_i: i32,
+    /// Events from a turn, which happens between steps; the next step
+    /// hands them on.
+    queued: Vec<Event>,
     gate_at_stone: HashMap<i32, i32>,
     bot_aim_z: f32,
     bot_aim_exit: f32,
@@ -232,6 +242,9 @@ impl Run {
             flip_z: 0.0,
             flip_valid: false,
             pending_death: None,
+            open_bend: None,
+            judged_i: -1,
+            queued: Vec::new(),
             gate_at_stone: HashMap::new(),
             bot_aim_z: 0.0,
             bot_aim_exit: 0.0,
@@ -276,6 +289,49 @@ impl Run {
         self.flip_x = self.px;
         self.flip_z = self.pz;
         self.flip_valid = true;
+        self.judge_turn();
+    }
+
+    /// Judges a turn the moment it happens, against the bend it belongs to:
+    /// a bend just passed and still open, or else the nearest bend ahead
+    /// whose window holds the turn. It must head out the bend's way.
+    fn judge_turn(&mut self) {
+        let mut events = Vec::new();
+        if let Some((p, _)) = self.open_bend.clone() {
+            if self.turn_fits(&p) {
+                self.open_bend = None;
+                self.judged_i = p.i;
+                self.score_corner(&p, &mut events);
+                self.queued.extend(events);
+                return;
+            }
+        }
+        let start = self.next_index.max(0) as usize;
+        let end = (start + 3).min(self.platforms.len());
+        let mut best: Option<(f32, Platform)> = None;
+        for j in start..end {
+            for alt in [false, true] {
+                let Some(p) = self.stone_ref(j, alt) else { continue };
+                let bend = p.choice || self.counts_as_corner(p);
+                if !bend || p.i == self.judged_i || !self.turn_fits(p) {
+                    continue;
+                }
+                let d = (self.flip_x - p.x).powi(2) + (self.flip_z - p.z).powi(2);
+                if best.as_ref().map(|b| d < b.0).unwrap_or(true) {
+                    best = Some((d, p.clone()));
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            self.judged_i = p.i;
+            self.score_corner(&p, &mut events);
+            self.queued.extend(events);
+        }
+    }
+
+    /// Whether the last turn lies in a bend's window and heads out its way.
+    fn turn_fits(&self, p: &Platform) -> bool {
+        self.flip_valid && (self.flip_z - p.z).abs() <= p.r * 0.72 && self.lat * p.exit > 0.0
     }
 
     pub fn cancel_flip(&mut self) {
@@ -356,7 +412,7 @@ impl Run {
     }
 
     pub fn step(&mut self, dt: f32) -> Vec<Event> {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.queued);
         if !self.alive {
             return events;
         }
@@ -520,6 +576,16 @@ impl Run {
             }
             self.next_index += 1;
         }
+        // A bend passed without a turn closes at the end of its window.
+        if let Some((p, must)) = self.open_bend.clone() {
+            if self.pz > p.z + p.r * 0.72 {
+                self.open_bend = None;
+                self.judged_i = p.i;
+                if must {
+                    self.reset_combo(&p, events);
+                }
+            }
+        }
         if self.hopping && self.pz >= self.hop_to_z {
             self.hopping = false;
         }
@@ -568,8 +634,16 @@ impl Run {
                 set: completed,
             });
         }
-        if (snapshot.choice && self.turned_here(&snapshot)) || self.counts_as_corner(&snapshot) {
-            self.score_corner(&snapshot, events);
+        // A bend is judged when its turn happens. Passing its center without
+        // a turn leaves it open until the end of its window.
+        let bend = snapshot.choice || self.counts_as_corner(&snapshot);
+        if bend && snapshot.i != self.judged_i {
+            if self.turn_fits(&snapshot) {
+                self.judged_i = snapshot.i;
+                self.score_corner(&snapshot, events);
+            } else {
+                self.open_bend = Some((snapshot.clone(), !snapshot.choice));
+            }
         }
         if snapshot.lantern {
             let mult = self.multiplier();
@@ -587,10 +661,6 @@ impl Run {
                 z: snapshot.z,
             });
         }
-    }
-
-    fn turned_here(&self, p: &Platform) -> bool {
-        self.flip_valid && (self.flip_z - p.z).abs() <= p.r * 0.72 && self.lat * p.exit > 0.0
     }
 
     fn score_corner(&mut self, p: &Platform, events: &mut Vec<Event>) {
@@ -1293,6 +1363,63 @@ mod tests {
         assert!(!run.alive);
         assert!(run.bonus > 0);
         assert_eq!(run.score, run.bonus, "the stones crossed are scored; the same stones were in the bonus");
+    }
+
+    /// Runs the turn drill to `at` stones from the bend's center, turns, and
+    /// returns what happened over the next second.
+    fn turn_at(at: f32) -> (Run, Vec<Event>) {
+        let mut run = Run::new(1, "turn");
+        let bend = run.platforms[run.drill_mark as usize].z;
+        while run.alive && run.pz < bend + at {
+            let _ = run.step(0.002);
+        }
+        run.flip();
+        let mut events = Vec::new();
+        for _ in 0..60 {
+            events.extend(run.step(1.0 / 60.0));
+        }
+        (run, events)
+    }
+
+    #[test]
+    fn a_turn_just_after_the_center_is_a_perfect() {
+        let (run, events) = turn_at(0.15);
+        assert!(run.alive, "{:?}", run.death_reason);
+        assert!(events.iter().any(|e| matches!(e, Event::Perfect { .. })), "{events:?}");
+    }
+
+    #[test]
+    fn a_turn_just_before_the_center_is_a_perfect() {
+        let (run, events) = turn_at(-0.15);
+        assert!(run.alive, "{:?}", run.death_reason);
+        assert!(events.iter().any(|e| matches!(e, Event::Perfect { .. })), "{events:?}");
+    }
+
+    #[test]
+    fn a_turn_is_judged_the_moment_it_happens() {
+        let mut run = Run::new(1, "turn");
+        let bend = run.platforms[run.drill_mark as usize].z;
+        while run.pz < bend - 0.1 {
+            let _ = run.step(0.002);
+        }
+        run.flip();
+        // The very next step hands on the judgement, before the center.
+        let events = run.step(0.001);
+        assert!(run.pz < bend);
+        assert!(events.iter().any(|e| matches!(e, Event::Perfect { .. })), "{events:?}");
+    }
+
+    #[test]
+    fn passing_the_center_is_not_yet_a_miss() {
+        let mut run = Run::new(1, "turn");
+        run.combo = 3;
+        let bend = run.platforms[run.drill_mark as usize].z;
+        let mut events = Vec::new();
+        while run.pz < bend + 0.1 {
+            events.extend(run.step(0.002));
+        }
+        assert!(!events.iter().any(|e| matches!(e, Event::Break { .. })), "judged too soon: {events:?}");
+        assert_eq!(run.combo, 3);
     }
 
     #[test]
