@@ -1977,17 +1977,16 @@ fn store_save(save: &Save) {
 }
 
 fn format_save(save: &Save) -> String {
-    // The third line once held which hints had been cleared. Hints now show
-    // every run; the line stays so saves keep their layout.
-    let mut out = format!("{SAVE_VERSION}\n{}\n0 0 0\n{}\n", save.best, save.scores.len());
+    let mut out = format!("{SAVE_VERSION}\n{}\n{}\n", save.best, save.scores.len());
     for (n, at) in &save.scores {
         out.push_str(&format!("{n} {at}\n"));
     }
     out
 }
 
-/// Version 2 banks scores at lanterns. Saves from before are not read.
-const SAVE_VERSION: &str = "2";
+/// While the game is in development, a save from another version is
+/// discarded rather than converted.
+const SAVE_VERSION: &str = "3";
 
 fn parse_save(raw: &str) -> Save {
     let mut lines = raw.lines();
@@ -1995,7 +1994,6 @@ fn parse_save(raw: &str) -> Save {
         lines = "".lines();
     }
     let best = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let _hints = lines.next();
     let n: usize = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut scores = Vec::new();
     for _ in 0..n {
