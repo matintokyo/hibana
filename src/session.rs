@@ -546,10 +546,10 @@ impl Session {
 
     fn on_press(&mut self, input: &Edges, cues: &mut Vec<Cue>) {
         let pos = input.pos;
-        // Every button clicks, except those that start a run: Start and Retry
-        // open on the run's own beat.
+        // Every button clicks, except those that start the music: Start, Retry,
+        // and a card's button into its practice run open on the run's own beat.
         if let Some(id) = self.hit(pos) {
-            if id != START {
+            if id != START && !(id == NEXT && self.starts_practice()) {
                 cues.push(Cue::Button);
             }
         }
@@ -662,6 +662,13 @@ impl Session {
 
     /// The card's button: its practice if it has one, else the next card,
     /// or back to the title after the last.
+    /// Whether the card on show leads into a practice run.
+    fn starts_practice(&self) -> bool {
+        self.phase == Phase::Tutorial
+            && self.drill.is_empty()
+            && !LESSONS[self.lesson.min(LESSONS.len() - 1)].3.is_empty()
+    }
+
     fn card_next(&mut self, cues: &mut Vec<Cue>) {
         let practice = LESSONS[self.lesson.min(LESSONS.len() - 1)].3;
         if !practice.is_empty() {
