@@ -7,7 +7,7 @@ use crate::atlas::{Art, Glyph};
 use crate::audio::Cue;
 use crate::draw::{Cam, Frame, Inst, Sky, Sprite, TEX_ARCH, TEX_FAR, TEX_FONT, TEX_MIST, TEX_NEAR, TEX_PROPS, TEX_TILE};
 use crate::marks::{self, PlaneVert};
-use crate::sim::{Action, Event, Run, PERFECT_DIST};
+use crate::sim::{Action, Event, Run, PERFECT_DIST, TICK};
 
 const PIX_X: f32 = 64.0;
 const PIX_Z: f32 = 40.0;
@@ -299,6 +299,8 @@ pub struct Session {
     flies: Vec<Fly>,
     /// The next stone whose beat is not yet scheduled.
     beat_next: i32,
+    /// Time not yet played, less than one tick, carried to the next frame.
+    bank: f32,
 }
 
 impl Session {
@@ -363,6 +365,7 @@ impl Session {
             holds: Vec::new(),
             flies: Vec::new(),
             beat_next: 0,
+            bank: 0.0,
         };
         session.snap();
         let mut s = 1u32;
@@ -423,17 +426,24 @@ impl Session {
                 _ => {}
             }
         }
-        // A press counts at the moment it came, not at the start of the frame:
-        // move the spark up to that moment, then let the press act.
-        let mut left = dt;
+        // The run moves in whole ticks. Time short of a tick waits in the bank.
         let running = (self.phase == Phase::Play || self.drilling()) && !input.hidden;
+        if running {
+            self.bank += dt;
+        } else {
+            self.bank = 0.0;
+        }
+        // A press acts on the tick it came in: play the ticks up to it first.
         if input.down && running && self.hit(input.pos).is_none() {
-            let before = (dt - input.down_ago).clamp(0.0, dt);
-            if before > 0.0 {
-                let events = self.run.step(before);
-                self.consume(events, &mut cues);
-                left = dt - before;
+            // How far ahead of the run's present the press came, to the nearest tick.
+            let mut to_press = (self.bank - input.down_ago.clamp(0.0, dt)).max(0.0);
+            let mut events = Vec::new();
+            while to_press >= TICK * 0.5 && self.bank >= TICK && self.run.alive {
+                events.extend(self.run.step(TICK));
+                self.bank -= TICK;
+                to_press -= TICK;
             }
+            self.consume(events, &mut cues);
         }
         if input.down {
             self.on_press(input, &mut cues);
@@ -445,10 +455,14 @@ impl Session {
             self.start_run(&mut cues);
         }
         if (self.phase == Phase::Play || self.drilling()) && !input.hidden {
-            if input.bot && self.phase == Phase::Play {
-                self.run.bot_tick(dt);
+            let mut events = Vec::new();
+            while self.bank >= TICK && self.run.alive {
+                if input.bot && self.phase == Phase::Play {
+                    self.run.bot_tick(TICK);
+                }
+                events.extend(self.run.step(TICK));
+                self.bank -= TICK;
             }
-            let events = self.run.step(left);
             self.consume(events, &mut cues);
             self.track_holds();
             self.trace(dt);

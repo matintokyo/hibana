@@ -14,6 +14,9 @@ pub const PERFECT_DIST: f32 = 0.26;
 pub const NEAR_DIST: f32 = 0.52;
 pub const LOOKAHEAD: f32 = 16.0;
 pub const SUBSTEP: f32 = 0.004;
+/// The game always moves in ticks of this many seconds, on every device, so
+/// a run plays out the same at any frame rate.
+pub const TICK: f32 = SUBSTEP;
 pub const FORK_LEN: i32 = 6;
 pub const FORK_GAP: i32 = 32;
 pub const FORK_FIRST: i32 = 20;
@@ -384,7 +387,7 @@ impl Run {
             return;
         }
         let target = self.bot_aim_z;
-        if self.pz < target && self.pz + self.speed * dt.max(0.012) >= target {
+        if self.pz < target && self.pz + self.speed * dt >= target {
             self.flip();
             self.bot_aim_ok = false;
         }
@@ -1415,6 +1418,32 @@ mod tests {
         }
         assert!(!events.iter().any(|e| matches!(e, Event::Break { .. })), "judged too soon: {events:?}");
         assert_eq!(run.combo, 3);
+    }
+
+    /// Plays `ticks` ticks with the bot, handing time over in frames of
+    /// `frame` seconds the way the game does, and reports where the run is.
+    fn play_in_frames(frame: f32, ticks: i32) -> (i32, i32, f32, f32) {
+        let mut run = Run::new(9, "");
+        let (mut bank, mut done) = (0.0f32, 0);
+        while done < ticks {
+            bank += frame;
+            while bank >= TICK && done < ticks {
+                run.bot_tick(TICK);
+                let _ = run.step(TICK);
+                bank -= TICK;
+                done += 1;
+            }
+        }
+        (run.score, run.perfects, run.px, run.pz)
+    }
+
+    #[test]
+    fn a_run_plays_the_same_at_any_frame_rate() {
+        let ticks = 12 * 250;
+        let at_60 = play_in_frames(1.0 / 60.0, ticks);
+        assert_eq!(at_60, play_in_frames(1.0 / 120.0, ticks));
+        assert_eq!(at_60, play_in_frames(1.0 / 27.0, ticks));
+        assert!(at_60.0 > 20, "the bot should be well into the run: {at_60:?}");
     }
 
     #[test]

@@ -111,7 +111,9 @@ impl App {
         let now = Instant::now();
         let mut dt = self.last.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(1.0 / 60.0);
         self.last = Some(now);
-        dt = dt.clamp(0.0, 0.034);
+        // Long stalls (a tab switch) are cut short; ordinary slow frames are
+        // played in full, so the game keeps its speed on slow devices.
+        dt = dt.clamp(0.0, 0.1);
         self.edges.bot = self.bot;
         self.edges.hidden = page_hidden();
         self.edges.pos = self.pointer;
