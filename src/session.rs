@@ -110,14 +110,17 @@ const GEMS: [[f32; 4]; 7] = [
     c(0xF6F1E7), c(0xF0D69C), c(0xFFB089), c(0x9EE7E0), c(0xD7B6F5), c(0xFF9A62), c(0x8FCB9B),
 ];
 
-const LESSONS: &[(&str, &str, &str)] = &[
-    ("The spark", "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.", "Next"),
-    ("Bends", "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.", "Next"),
-    ("Lantern bonus", "Each stone scores 1, and adds 1 to the lantern bonus, shown under the score as BONUS.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
-    ("Lanterns", "A lantern stands at the end of every bar. Pass it and the bonus times the multiplier is added to your score.\n\nFall before the next lantern and the bonus is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
-    ("Gems and gates", "A gem adds 50 to the bonus. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
-    ("Rifts", "A Rift is a mine set into a stone, glowing orange. Tap on the stone before it and the spark hops over.\n\nLand on a Rift and the run ends.", "Next"),
-    ("Tethers", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Release on the square.\n\nLet go early, or pass the circle without holding, and the Tether breaks.", "Practice"),
+/// How to play, in order: each move's card is followed by its practice, then
+/// the cards on scoring. Each card is a title, its text, its button, and the
+/// practice that follows it, if any.
+const LESSONS: &[(&str, &str, &str, &str)] = &[
+    ("Veer", "Your spark races along a path of stones.\n\nTap to veer: the spark turns to the other side.\n\nTurn at each bend. Miss it and the spark falls off.", "Practice", "turn"),
+    ("Jump the Rift", "A Rift is a stone with a glowing red edge.\n\nTap while you are on the stone before it, and the spark jumps over.\n\nRun over a Rift and the game ends.", "Practice", "bomb"),
+    ("Hold the Tether", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Let go on the square.\n\nLet go too early, or don't press at the circle, and the game ends.", "Practice", "line"),
+    ("Points and bonus", "Every stone you pass adds 1 point to your score.\n\nIt also adds 1 to your bonus, collected at the next lantern.", "Next", ""),
+    ("Perfects and the multiplier", "Turn with the spark right over a bend's gold circle: that's a Perfect.\n\nEach Perfect in a row adds 1 to your multiplier, starting from ×0.\n\nTurn off center and the multiplier drops back to ×0.", "Next", ""),
+    ("Lanterns", "A lantern waits at the end of every 16 stones.\n\nPass it to add your bonus, times your multiplier, to your score. Then the bonus starts again.\n\nFall before the next lantern and the bonus is lost.", "Next", ""),
+    ("Gems", "Gems wait where the path splits.\n\nEach gem adds 50 to your bonus.\n\nCollect all seven colors for 1000 points.", "Done", ""),
 ];
 
 pub struct Edges {
@@ -252,7 +255,6 @@ pub struct Session {
     scores_tab: u8,
     drill: &'static str,
     lesson: usize,
-    lesson_done: bool,
     drill_wait: f32,
     drill_retry: f32,
     final_score: i32,
@@ -323,7 +325,6 @@ impl Session {
             scores_tab: 0,
             drill: "",
             lesson: 0,
-            lesson_done: false,
             drill_wait: 0.0,
             drill_retry: 0.0,
             final_score: 0,
@@ -462,7 +463,7 @@ impl Session {
             self.trace(dt);
             self.schedule_beats(&mut cues);
             if self.drilling() {
-                self.advance_drill(dt, &mut cues);
+                self.advance_drill(dt);
             }
         } else if self.phase == Phase::Dying {
             self.dying_t += dt;
@@ -525,7 +526,6 @@ impl Session {
                 Some(HOW) => {
                     self.phase = Phase::Tutorial;
                     self.lesson = 0;
-                    self.lesson_done = false;
                     self.drill = "";
                 }
                 Some(SCORES) => {
@@ -618,7 +618,6 @@ impl Session {
         self.phase = Phase::Title;
         self.drill = "";
         self.lesson = 0;
-        self.lesson_done = false;
         if was {
             self.run = Run::new(now_ms(), "");
             self.clear_fx();
@@ -627,20 +626,21 @@ impl Session {
         cues.push(Cue::Title);
     }
 
+    /// The card's button: its practice if it has one, else the next card,
+    /// or back to the title after the last.
     fn card_next(&mut self, cues: &mut Vec<Cue>) {
-        if self.lesson_done {
-            self.show_title(cues);
-            return;
-        }
-        if self.lesson + 1 < LESSONS.len() {
+        let practice = LESSONS[self.lesson.min(LESSONS.len() - 1)].3;
+        if !practice.is_empty() {
+            self.begin_drill(practice, cues);
+        } else if self.lesson + 1 < LESSONS.len() {
             self.lesson += 1;
-            return;
+        } else {
+            self.show_title(cues);
         }
-        self.begin_drill("turn", cues);
     }
 
     fn card_back(&mut self, cues: &mut Vec<Cue>) {
-        if self.lesson > 0 && !self.lesson_done {
+        if self.lesson > 0 {
             self.lesson -= 1;
             return;
         }
@@ -658,24 +658,16 @@ impl Session {
         cues.push(Cue::BeginRun);
     }
 
-    fn advance_drill(&mut self, dt: f32, cues: &mut Vec<Cue>) {
+    fn advance_drill(&mut self, dt: f32) {
         self.drill_retry = (self.drill_retry - dt).max(0.0);
         if !self.run.drill_passed() {
             return;
         }
         self.drill_wait += dt;
         if self.drill_wait >= 0.65 {
-            let next = match self.drill {
-                "turn" => "bomb",
-                "bomb" => "line",
-                _ => "",
-            };
-            if next.is_empty() {
-                self.lesson_done = true;
-                self.drill = "";
-            } else {
-                self.begin_drill(next, cues);
-            }
+            // Practice passed: on to the next card.
+            self.drill = "";
+            self.lesson = (self.lesson + 1).min(LESSONS.len() - 1);
         }
     }
 
@@ -1528,30 +1520,28 @@ impl Session {
         if self.phase == Phase::Tutorial && self.drill.is_empty() {
             self.dim(frame, 0.42);
             let page = LESSONS[self.lesson.min(LESSONS.len() - 1)];
-            let title = if self.lesson_done { "That's the run" } else { page.0 };
-            let body = if self.lesson_done { "You can turn, hop a Rift, and hold a Tether." } else { page.1 };
-            let next = if self.lesson_done { "Done" } else { page.2 };
-            self.text(&mut frame.hud, title, 32, w * 0.5, top + 16.0, CREAM, 1, 1.0);
+            let (title, body, next) = (page.0, page.1, page.2);
+            // A long title steps down a size to fit the screen.
+            let size = [32u16, 26, 22].into_iter().find(|s| self.measure(title, *s) <= w - 40.0).unwrap_or(22);
+            self.text(&mut frame.hud, title, size, w * 0.5, top + 16.0, CREAM, 1, 1.0);
             self.text_block(&mut frame.hud, body, 20, 32.0, top + 72.0, w - 64.0, [CREAM[0], CREAM[1], CREAM[2], 0.92]);
             let bw = (w - 80.0).min(240.0);
             let x = (w - bw) * 0.5;
             let y = h - bottom - 108.0;
             self.button(frame, NEXT, next, x, y, bw, 52.0, true);
-            if !self.lesson_done {
-                self.button(frame, BACK, "Back", x, y + 58.0, bw, 44.0, false);
-            }
+            self.button(frame, BACK, "Back", x, y + 58.0, bw, 44.0, false);
         }
         if self.drilling() {
             self.button(frame, MENU, "Menu", 16.0, top + 8.0, 96.0, 40.0, false);
             let banner = if self.run.drill_passed() {
-                "Nice."
+                "Nice!"
             } else if self.drill_retry > 0.0 {
                 "Try again."
             } else {
                 match self.drill {
-                    "turn" => "Tap when the spark is at the middle of the bend.",
-                    "bomb" => "Tap the stone before the Rift.",
-                    "line" => "Press on the circle and hold. Release on the square.",
+                    "turn" => "Tap when the spark is over the gold circle.",
+                    "bomb" => "Tap on the stone just before the Rift.",
+                    "line" => "Press on the circle. Let go on the square.",
                     _ => "",
                 }
             };
@@ -2072,6 +2062,40 @@ mod tests {
         let back = parse_save("3\n120 1\n");
         assert!(back.scores.is_empty());
         assert_eq!(back.best, 0);
+    }
+
+    #[test]
+    fn every_how_to_play_card_fits_a_small_phone() {
+        let art = crate::atlas::load();
+        let session = Session::new(&art);
+        let (w, h) = (360.0, 640.0);
+        for (title, body, _, _) in LESSONS {
+            let fits = [32u16, 26, 22].into_iter().any(|s| session.measure(title, s) <= w - 40.0);
+            assert!(fits, "title too wide: {title}");
+            // Lay the body out the way the card does and measure its height.
+            let lh = session.heights.get(&20).copied().unwrap_or(24.0);
+            let mut height = 0.0;
+            for paragraph in body.split('\n') {
+                if paragraph.is_empty() {
+                    height += lh * 0.55;
+                    continue;
+                }
+                let mut line = String::new();
+                let mut lines = 1.0;
+                for word in paragraph.split(' ') {
+                    let trial = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                    if session.measure(&trial, 20) > w - 64.0 && !line.is_empty() {
+                        lines += 1.0;
+                        line = word.to_string();
+                    } else {
+                        line = trial;
+                    }
+                }
+                height += lines * lh;
+            }
+            // The text starts 72 px down and must end above the buttons.
+            assert!(72.0 + height < h - 108.0 - 16.0, "{title} runs into the buttons: {height}");
+        }
     }
 
     #[test]
