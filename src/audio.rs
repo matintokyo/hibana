@@ -115,8 +115,8 @@ mod tests {
     #[test]
     fn perfect_chords_climb_every_five() {
         let note = |combo| (12.0 * (perfect_root(combo) / 523.25).log2()).round() as i32;
-        let got: Vec<i32> = [1, 4, 5, 9, 10, 15, 20, 25, 30, 35, 40, 45, 80].iter().map(|&c| note(c)).collect();
-        assert_eq!(got, [0, 0, 2, 2, 3, 5, 6, 8, 9, 10, 12, 14, 24]);
+        let got: Vec<i32> = [1, 4, 5, 9, 10, 15, 20, 25, 30, 35, 40, 45, 80, 85, 200].iter().map(|&c| note(c)).collect();
+        assert_eq!(got, [0, 0, 2, 2, 3, 5, 6, 8, 9, 10, 12, 14, 24, 24, 24]);
     }
 }
 
@@ -507,11 +507,11 @@ fn noise_buffer(ctx: &web_sys::AudioContext) -> Option<web_sys::AudioBuffer> {
 
 /// The root of a Perfect's chord. It starts on C5, then rises at ×5 and
 /// every 5 after: D, E♭, F, G♭, A♭, A, B♭, then C an octave up at ×40, and
-/// the same steps again from there.
+/// the same steps again from there, up to C two octaves up at ×80, where it stays.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn perfect_root(combo: i32) -> f32 {
     const STEPS: [i32; 8] = [0, 2, 3, 5, 6, 8, 9, 10];
-    let tier = (combo.max(1) / 5) as usize;
+    let tier = (combo.clamp(1, 80) / 5) as usize;
     let semis = STEPS[tier % 8] + 12 * (tier / 8) as i32;
     523.25 * 2f32.powf(semis as f32 / 12.0)
 }
