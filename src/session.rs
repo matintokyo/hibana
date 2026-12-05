@@ -648,10 +648,13 @@ impl Session {
     }
 
     fn show_title(&mut self, cues: &mut Vec<Cue>) {
-        let was = self.run.tutorial;
+        // A practice run or a card's scene leaves its own track behind, so the
+        // title gets a fresh one.
+        let was = self.run.tutorial || self.phase == Phase::Tutorial;
         self.phase = Phase::Title;
         self.drill = "";
         self.lesson = 0;
+        self.card_focus = None;
         if was {
             self.run = Run::new(now_ms(), "");
             self.clear_fx();
@@ -660,8 +663,6 @@ impl Session {
         cues.push(Cue::Title);
     }
 
-    /// The card's button: its practice if it has one, else the next card,
-    /// or back to the title after the last.
     /// Whether the card on show leads into a practice run.
     fn starts_practice(&self) -> bool {
         self.phase == Phase::Tutorial
@@ -669,6 +670,8 @@ impl Session {
             && !LESSONS[self.lesson.min(LESSONS.len() - 1)].3.is_empty()
     }
 
+    /// The card's button: its practice if it has one, else the next card,
+    /// or back to the title after the last.
     fn card_next(&mut self, cues: &mut Vec<Cue>) {
         let practice = LESSONS[self.lesson.min(LESSONS.len() - 1)].3;
         if !practice.is_empty() {
