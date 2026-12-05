@@ -111,6 +111,13 @@ mod tests {
             assert!(notes >= 4, "gate {gate} has {notes} bass notes");
         }
     }
+
+    #[test]
+    fn perfect_chords_climb_every_five() {
+        let note = |combo| (12.0 * (perfect_root(combo) / 523.25).log2()).round() as i32;
+        let got: Vec<i32> = [1, 4, 5, 9, 10, 15, 20, 25, 30, 35, 40, 45, 80].iter().map(|&c| note(c)).collect();
+        assert_eq!(got, [0, 0, 2, 2, 3, 5, 6, 8, 9, 10, 12, 14, 24]);
+    }
 }
 
 pub struct Audio {
@@ -303,7 +310,7 @@ impl Web {
                 self.noise(0.0, 0.03, 0.05);
             }
             Cue::Perfect { combo } => {
-                let base = if combo >= 5 { 587.0 } else { 523.0 };
+                let base = perfect_root(combo);
                 self.tone(base, 0.0, 0.16, 0.11);
                 self.tone(base * 1.25, 0.042, 0.16, 0.11);
                 self.tone(base * 1.5, 0.084, 0.16, 0.11);
@@ -497,3 +504,15 @@ fn noise_buffer(ctx: &web_sys::AudioContext) -> Option<web_sys::AudioBuffer> {
     buffer.copy_to_channel(&mut data, 0).ok()?;
     Some(buffer)
 }
+
+/// The root of a Perfect's chord. It starts on C5, then rises at ×5 and
+/// every 5 after: D, E♭, F, G♭, A♭, A, B♭, then C an octave up at ×40, and
+/// the same steps again from there.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn perfect_root(combo: i32) -> f32 {
+    const STEPS: [i32; 8] = [0, 2, 3, 5, 6, 8, 9, 10];
+    let tier = (combo.max(1) / 5) as usize;
+    let semis = STEPS[tier % 8] + 12 * (tier / 8) as i32;
+    523.25 * 2f32.powf(semis as f32 / 12.0)
+}
+
