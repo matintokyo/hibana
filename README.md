@@ -18,7 +18,7 @@ python3 -m http.server 8741
 
 Then open http://127.0.0.1:8741
 
-Tap, click, or Space works. The first tap also starts the sound.
+Tap, click, or Space works. The menus are silent; the music starts with the run.
 
 Two page options help when testing:
 
@@ -81,7 +81,7 @@ The title screen's How to play shows six short cards, then three practice runs a
 
 ## Saves
 
-Each run's score, best combo and gate are kept in the browser's local storage under `hibana`. High Scores has a tab for each, listing the top ten runs by that value. The save is versioned, and while the game is in development a save from another version is simply discarded. The native build keeps them in a `hibana.save` file in the folder it runs from.
+Each run's score, best combo and gate are kept in the browser's local storage under `hibana`. High Scores has a tab for each, listing the top ten runs by that value with the player's name. A run that makes any top ten asks for a name, filled in with the last one entered. The save is versioned, and while the game is in development a save from another version is simply discarded. The native build keeps them in a `hibana.save` file in the folder it runs from.
 
 ## Build
 

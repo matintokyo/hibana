@@ -53,12 +53,76 @@
             visibility: hidden;
             padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
         }
+        @font-face { font-family: Inter; font-weight: 500; src: url("assets/fonts/Inter-Medium.ttf"); }
+        @font-face { font-family: Inter; font-weight: 700; src: url("assets/fonts/Inter-Bold.ttf"); }
+        /* The name asked for when a run makes the top ten. The game shows it,
+           and reads the name once Save is pressed. */
+        #namebox {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(6, 7, 14, 0.62);
+            z-index: 2;
+        }
+        #namebox[hidden] { display: none; }
+        #namebox form {
+            font-family: Inter, sans-serif;
+            width: min(300px, calc(100% - 48px));
+            padding: 22px 20px 20px;
+            border: 2px solid #F6F1E7;
+            border-radius: 12px;
+            background: rgba(14, 16, 26, 0.96);
+            text-align: center;
+        }
+        #namebox h2 { margin: 0 0 4px; font-size: 24px; color: #F0D69C; }
+        #namebox label { display: block; margin-bottom: 14px; font-size: 16px; opacity: 0.8; }
+        #namebox input {
+            box-sizing: border-box;
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid rgba(246, 241, 231, 0.5);
+            border-radius: 8px;
+            background: #06070E;
+            color: #F6F1E7;
+            font: 500 20px Inter, sans-serif;
+            text-align: center;
+        }
+        #namebox button {
+            margin-top: 16px;
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #E8C36A;
+            border-radius: 10px;
+            background: #291C0D;
+            color: #F6F1E7;
+            font: 700 18px Inter, sans-serif;
+        }
     </style>
 </head>
 <body>
     <div id="safe"></div>
     <div id="msg">HIBANA</div>
     <canvas id="glcanvas" tabindex="0"></canvas>
+    <div id="namebox" hidden>
+        <form id="nameform">
+            <h2>Top ten!</h2>
+            <label for="name">Your name</label>
+            <input id="name" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done">
+            <button type="submit">Save</button>
+        </form>
+    </div>
+    <script>
+        // Save marks the box done and hides it; the game picks the name up.
+        document.getElementById("nameform").addEventListener("submit", (event) => {
+            event.preventDefault();
+            const box = document.getElementById("namebox");
+            box.dataset.done = "1";
+            box.hidden = true;
+            document.getElementById("name").blur();
+        });
+    </script>
     <script type="module">
         import init from "./hibana.js";
         init().catch((err) => {

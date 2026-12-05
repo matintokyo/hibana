@@ -110,14 +110,17 @@ const GEMS: [[f32; 4]; 7] = [
     c(0xF6F1E7), c(0xF0D69C), c(0xFFB089), c(0x9EE7E0), c(0xD7B6F5), c(0xFF9A62), c(0x8FCB9B),
 ];
 
-const LESSONS: &[(&str, &str, &str)] = &[
-    ("The spark", "The spark runs along the stones. One tap veers it to the other side.\n\nStay on the stones. Fall off and the run ends.", "Next"),
-    ("Bends", "Tap when the spark is at the middle of the bend.\n\nToo early and it falls off. Too late and it misses the turn.", "Next"),
-    ("Lantern bonus", "Each stone scores 1, and adds 1 to the lantern bonus, shown under the score as BONUS.\n\nA Perfect is a tap at the middle of a bend. Each Perfect in a row adds 1 to the multiplier. A bend taken off center sets it back to x0.", "Next"),
-    ("Lanterns", "A lantern stands at the end of every bar. Pass it and the bonus times the multiplier is added to your score.\n\nFall before the next lantern and the bonus is lost.\n\nA lantern lights the track. The farther you go from it, the darker it gets.", "Next"),
-    ("Gems and gates", "A gem adds 50 to the bonus. All seven colors score 1000 straight away, then the set clears.\n\nSome lanterns hang in a gate. A gate makes the track faster.", "Next"),
-    ("Rifts", "A Rift is a mine set into a stone, glowing orange. Tap on the stone before it and the spark hops over.\n\nLand on a Rift and the run ends.", "Next"),
-    ("Tethers", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Release on the square.\n\nLet go early, or pass the circle without holding, and the Tether breaks.", "Practice"),
+/// How to play, in order: each move's card is followed by its practice, then
+/// the cards on scoring. Each card is a title, its text, its button, and the
+/// practice that follows it, if any.
+const LESSONS: &[(&str, &str, &str, &str)] = &[
+    ("Veer", "Your spark races along a path of stones.\n\nTap to veer: the spark turns to the other side.\n\nTurn at each bend. Miss it and the spark falls off.", "Practice", "turn"),
+    ("Jump the Rift", "A Rift is a stone with a glowing red edge.\n\nTap while you are on the stone before it, and the spark jumps over.\n\nRun over a Rift and the game ends.", "Practice", "bomb"),
+    ("Hold the Tether", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Let go on the square.\n\nLet go too early, or don't press at the circle, and the game ends.", "Practice", "line"),
+    ("Points and bonus", "Every stone you pass adds 1 point to your score.\n\nIt also adds 1 to your bonus, collected at the next lantern.", "Next", ""),
+    ("Perfects and the multiplier", "Turn with the spark right over a bend's gold circle: that's a Perfect.\n\nEach Perfect in a row adds 1 to your multiplier, starting from ×0.\n\nTurn off center and the multiplier drops back to ×0.", "Next", ""),
+    ("Lanterns", "A lantern waits at the end of every 16 stones.\n\nPass it to add your bonus, times your multiplier, to your score. Then the bonus starts again.\n\nFall before the next lantern and the bonus is lost.", "Next", ""),
+    ("Gems", "Gems wait where the path splits.\n\nEach gem adds 50 to your bonus.\n\nCollect all seven colors for 1000 points.", "Done", ""),
 ];
 
 pub struct Edges {
@@ -199,12 +202,13 @@ struct Hold {
 }
 
 /// A finished run, as kept for the High Scores lists.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Entry {
     score: i32,
     combo: i32,
     gate: i32,
     at: u64,
+    name: String,
 }
 
 impl Entry {
@@ -229,6 +233,8 @@ fn ranked(entries: &[Entry], tab: u8) -> Vec<Entry> {
 struct Save {
     best: i32,
     scores: Vec<Entry>,
+    /// The name last entered, offered again next time.
+    last_name: String,
 }
 
 pub struct Session {
@@ -250,9 +256,11 @@ pub struct Session {
     scores: Vec<Entry>,
     /// Which High Scores list is shown: by score, best combo, or gate.
     scores_tab: u8,
+    /// The name last entered, and the run waiting for its name, if any.
+    last_name: String,
+    naming: Option<u64>,
     drill: &'static str,
     lesson: usize,
-    lesson_done: bool,
     drill_wait: f32,
     drill_retry: f32,
     final_score: i32,
@@ -282,9 +290,6 @@ pub struct Session {
     safe_top: f32,
     safe_bottom: f32,
     rng: u32,
-    title_clock: f32,
-    title_step: i32,
-    title_live: bool,
     gem_glint: [f32; 7],
     catches: Vec<([f32; 2], [f32; 2], usize, f32)>,
     perfects_seen: i32,
@@ -324,9 +329,10 @@ impl Session {
             best: save.best,
             scores: save.scores,
             scores_tab: 0,
+            last_name: save.last_name,
+            naming: None,
             drill: "",
             lesson: 0,
-            lesson_done: false,
             drill_wait: 0.0,
             drill_retry: 0.0,
             final_score: 0,
@@ -354,9 +360,6 @@ impl Session {
             safe_top: 0.0,
             safe_bottom: 0.0,
             rng: 1,
-            title_clock: 0.0,
-            title_step: 0,
-            title_live: false,
             gem_glint: [0.0; 7],
             catches: Vec::new(),
             perfects_seen: 0,
@@ -426,6 +429,17 @@ impl Session {
                 _ => {}
             }
         }
+        if let Some(at) = self.naming {
+            if let Some(raw) = take_name() {
+                let name = clean_name(&raw);
+                if let Some(entry) = self.scores.iter_mut().find(|e| e.at == at) {
+                    entry.name = name.clone();
+                }
+                self.last_name = name;
+                self.naming = None;
+                store_save(&self.save_now());
+            }
+        }
         // The run moves in whole ticks. Time short of a tick waits in the bank.
         let running = (self.phase == Phase::Play || self.drilling()) && !input.hidden;
         if running {
@@ -468,7 +482,7 @@ impl Session {
             self.trace(dt);
             self.schedule_beats(&mut cues);
             if self.drilling() {
-                self.advance_drill(dt, &mut cues);
+                self.advance_drill(dt);
             }
         } else if self.phase == Phase::Dying {
             self.dying_t += dt;
@@ -480,7 +494,6 @@ impl Session {
             self.follow(dt);
         }
         self.decay(dt);
-        self.title_music(dt, &mut cues);
         cues
     }
 
@@ -532,7 +545,6 @@ impl Session {
                 Some(HOW) => {
                     self.phase = Phase::Tutorial;
                     self.lesson = 0;
-                    self.lesson_done = false;
                     self.drill = "";
                 }
                 Some(SCORES) => {
@@ -616,7 +628,6 @@ impl Session {
         self.flash_a = self.flash_a.max(0.12);
         self.clear_fx();
         self.snap();
-        self.title_live = false;
         cues.push(Cue::BeginRun);
         store_save(&self.save_now());
     }
@@ -626,30 +637,29 @@ impl Session {
         self.phase = Phase::Title;
         self.drill = "";
         self.lesson = 0;
-        self.lesson_done = false;
         if was {
             self.run = Run::new(now_ms(), "");
             self.clear_fx();
             self.snap();
         }
-        self.title_live = false;
         cues.push(Cue::Title);
     }
 
+    /// The card's button: its practice if it has one, else the next card,
+    /// or back to the title after the last.
     fn card_next(&mut self, cues: &mut Vec<Cue>) {
-        if self.lesson_done {
-            self.show_title(cues);
-            return;
-        }
-        if self.lesson + 1 < LESSONS.len() {
+        let practice = LESSONS[self.lesson.min(LESSONS.len() - 1)].3;
+        if !practice.is_empty() {
+            self.begin_drill(practice, cues);
+        } else if self.lesson + 1 < LESSONS.len() {
             self.lesson += 1;
-            return;
+        } else {
+            self.show_title(cues);
         }
-        self.begin_drill("turn", cues);
     }
 
     fn card_back(&mut self, cues: &mut Vec<Cue>) {
-        if self.lesson > 0 && !self.lesson_done {
+        if self.lesson > 0 {
             self.lesson -= 1;
             return;
         }
@@ -664,28 +674,19 @@ impl Session {
         self.run = Run::new(1, kind);
         self.clear_fx();
         self.snap();
-        self.title_live = false;
         cues.push(Cue::BeginRun);
     }
 
-    fn advance_drill(&mut self, dt: f32, cues: &mut Vec<Cue>) {
+    fn advance_drill(&mut self, dt: f32) {
         self.drill_retry = (self.drill_retry - dt).max(0.0);
         if !self.run.drill_passed() {
             return;
         }
         self.drill_wait += dt;
         if self.drill_wait >= 0.65 {
-            let next = match self.drill {
-                "turn" => "bomb",
-                "bomb" => "line",
-                _ => "",
-            };
-            if next.is_empty() {
-                self.lesson_done = true;
-                self.drill = "";
-            } else {
-                self.begin_drill(next, cues);
-            }
+            // Practice passed: on to the next card.
+            self.drill = "";
+            self.lesson = (self.lesson + 1).min(LESSONS.len() - 1);
         }
     }
 
@@ -806,7 +807,9 @@ impl Session {
         self.new_combo = self.final_score > 0 && self.final_combo > best_combo;
         self.new_gate = self.final_score > 0 && self.final_gate > best_gate && !self.scores.is_empty();
         if self.final_score > 0 {
-            self.scores.push(Entry { score: self.final_score, combo: self.final_combo, gate: self.final_gate, at: now_ms() / 1000 });
+            let at = now_ms() / 1000;
+            let name = if self.last_name.is_empty() { "Player".to_string() } else { self.last_name.clone() };
+            self.scores.push(Entry { score: self.final_score, combo: self.final_combo, gate: self.final_gate, at, name });
             // Keep every run that is in the top 10 of any of the three lists.
             let mut keep: Vec<Entry> = Vec::new();
             for tab in 0..3 {
@@ -816,7 +819,12 @@ impl Session {
                     }
                 }
             }
+            let made_it = keep.iter().any(|k| k.at == at && k.score == self.final_score);
             self.scores = keep;
+            // A run in a top ten asks for the player's name.
+            if made_it && ask_name(&self.last_name) {
+                self.naming = Some(at);
+            }
             self.best = self.scores.iter().map(|e| e.score).max().unwrap_or(0);
         }
         self.showed_new = self.final_score > previous && self.final_score > 0;
@@ -830,29 +838,6 @@ impl Session {
         self.anchor_y = 0.46;
         self.phase = Phase::Over;
         self.flash_a = self.flash_a.max(0.22);
-    }
-
-    fn title_music(&mut self, dt: f32, cues: &mut Vec<Cue>) {
-        let menu = matches!(self.phase, Phase::Title | Phase::Scores) || (self.phase == Phase::Tutorial && self.drill.is_empty());
-        if !menu {
-            self.title_live = false;
-            return;
-        }
-        if !self.title_live {
-            self.title_live = true;
-            self.title_clock = 0.0;
-            self.title_step = 1;
-            cues.push(Cue::Title);
-            return;
-        }
-        self.title_clock += dt;
-        let hop = 1.0 / 2.22;
-        if self.title_clock < hop {
-            return;
-        }
-        self.title_clock %= hop;
-        cues.push(Cue::Stone { index: self.title_step, gate: 0, delay: 0.0 });
-        self.title_step = (self.title_step + 1) % 16;
     }
 
     fn decay(&mut self, dt: f32) {
@@ -1561,30 +1546,28 @@ impl Session {
         if self.phase == Phase::Tutorial && self.drill.is_empty() {
             self.dim(frame, 0.42);
             let page = LESSONS[self.lesson.min(LESSONS.len() - 1)];
-            let title = if self.lesson_done { "That's the run" } else { page.0 };
-            let body = if self.lesson_done { "You can turn, hop a Rift, and hold a Tether." } else { page.1 };
-            let next = if self.lesson_done { "Done" } else { page.2 };
-            self.text(&mut frame.hud, title, 32, w * 0.5, top + 16.0, CREAM, 1, 1.0);
+            let (title, body, next) = (page.0, page.1, page.2);
+            // A long title steps down a size to fit the screen.
+            let size = [32u16, 26, 22].into_iter().find(|s| self.measure(title, *s) <= w - 40.0).unwrap_or(22);
+            self.text(&mut frame.hud, title, size, w * 0.5, top + 16.0, CREAM, 1, 1.0);
             self.text_block(&mut frame.hud, body, 20, 32.0, top + 72.0, w - 64.0, [CREAM[0], CREAM[1], CREAM[2], 0.92]);
             let bw = (w - 80.0).min(240.0);
             let x = (w - bw) * 0.5;
             let y = h - bottom - 108.0;
             self.button(frame, NEXT, next, x, y, bw, 52.0, true);
-            if !self.lesson_done {
-                self.button(frame, BACK, "Back", x, y + 58.0, bw, 44.0, false);
-            }
+            self.button(frame, BACK, "Back", x, y + 58.0, bw, 44.0, false);
         }
         if self.drilling() {
             self.button(frame, MENU, "Menu", 16.0, top + 8.0, 96.0, 40.0, false);
             let banner = if self.run.drill_passed() {
-                "Nice."
+                "Nice!"
             } else if self.drill_retry > 0.0 {
                 "Try again."
             } else {
                 match self.drill {
-                    "turn" => "Tap when the spark is at the middle of the bend.",
-                    "bomb" => "Tap the stone before the Rift.",
-                    "line" => "Press on the circle and hold. Release on the square.",
+                    "turn" => "Tap when the spark is over the gold circle.",
+                    "bomb" => "Tap on the stone just before the Rift.",
+                    "line" => "Press on the circle. Let go on the square.",
                     _ => "",
                 }
             };
@@ -1605,16 +1588,18 @@ impl Session {
             } else {
                 let tab = self.scores_tab;
                 let dim = [CREAM[0], CREAM[1], CREAM[2], 0.6];
+                // Each run: the list's value and the name, then the other two values.
                 for (i, e) in ranked(&self.scores, tab).iter().enumerate() {
-                    let y = top + 124.0 + i as f32 * 34.0;
+                    let y = top + 120.0 + i as f32 * 46.0;
                     let (main, rest) = match tab {
                         1 => (format!("×{}", e.combo), format!("{}  ·  Gate {}", e.score, e.gate)),
                         2 => (format!("Gate {}", e.gate), format!("{}  ·  ×{}", e.score, e.combo)),
                         _ => (format!("{}", e.score), format!("×{}  ·  Gate {}", e.combo, e.gate)),
                     };
                     self.text(&mut frame.hud, &main, 20, 32.0, y, GOLD, 0, 1.0);
-                    self.text(&mut frame.hud, &rest, 16, w * 0.5 + 8.0, y + 2.0, dim, 1, 1.0);
-                    self.text(&mut frame.hud, &stamp(e.at), 16, w - 32.0, y + 2.0, dim, 2, 1.0);
+                    self.text(&mut frame.hud, &e.name, 20, 118.0, y, CREAM, 0, 1.0);
+                    self.text(&mut frame.hud, &stamp(e.at), 16, w - 32.0, y + 3.0, dim, 2, 1.0);
+                    self.text(&mut frame.hud, &rest, 16, 118.0, y + 24.0, dim, 0, 1.0);
                 }
             }
             let bw = (w - 80.0).min(240.0);
@@ -1964,7 +1949,7 @@ impl Session {
     }
 
     fn save_now(&self) -> Save {
-        Save { best: self.best, scores: self.scores.clone() }
+        Save { best: self.best, scores: self.scores.clone(), last_name: self.last_name.clone() }
     }
 }
 
@@ -2025,35 +2010,91 @@ fn store_save(save: &Save) {
 }
 
 fn format_save(save: &Save) -> String {
-    let mut out = format!("{SAVE_VERSION}\n{}\n", save.scores.len());
+    let mut out = format!("{SAVE_VERSION}\n{}\n{}\n", save.last_name, save.scores.len());
     for e in &save.scores {
-        out.push_str(&format!("{} {} {} {}\n", e.score, e.combo, e.gate, e.at));
+        out.push_str(&format!("{} {} {} {} {}\n", e.score, e.combo, e.gate, e.at, e.name));
     }
     out
 }
 
 /// While the game is in development, a save from another version is
 /// discarded rather than converted.
-const SAVE_VERSION: &str = "4";
+const SAVE_VERSION: &str = "5";
 
 fn parse_save(raw: &str) -> Save {
     let mut lines = raw.lines();
     if lines.next() != Some(SAVE_VERSION) {
         lines = "".lines();
     }
+    let last_name = clean_name(lines.next().unwrap_or(""));
+    let last_name = if last_name == "Player" { String::new() } else { last_name };
     let n: usize = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut scores = Vec::new();
     for _ in 0..n {
         let Some(line) = lines.next() else { break };
-        let v: Vec<u64> = line.split_whitespace().filter_map(|s| s.parse().ok()).collect();
-        if let [score, combo, gate, at] = v[..] {
-            if score > 0 {
-                scores.push(Entry { score: score as i32, combo: combo as i32, gate: gate as i32, at });
-            }
+        let mut parts = line.splitn(5, ' ');
+        let mut num = || parts.next().and_then(|s| s.parse::<u64>().ok());
+        let (Some(score), Some(combo), Some(gate), Some(at)) = (num(), num(), num(), num()) else { continue };
+        let name = clean_name(parts.next().unwrap_or(""));
+        if score > 0 {
+            scores.push(Entry { score: score as i32, combo: combo as i32, gate: gate as i32, at, name });
         }
     }
     let best = scores.iter().map(|e| e.score).max().unwrap_or(0);
-    Save { best, scores }
+    Save { best, scores, last_name }
+}
+
+/// A name as the game can show it: letters, digits, spaces and the plain
+/// punctuation the font has, at most 12 characters. Empty becomes "Player".
+fn clean_name(raw: &str) -> String {
+    let kept: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " .,'!?-:;/&+()[]".contains(*c))
+        .collect();
+    let words: Vec<&str> = kept.split_whitespace().collect();
+    let name: String = words.join(" ").chars().take(12).collect();
+    let name = name.trim().to_string();
+    if name.is_empty() { "Player".to_string() } else { name }
+}
+
+/// Shows the name box over the game, filled with `prefill`. False when
+/// there is no box to show, as in the desktop build.
+fn ask_name(prefill: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return false };
+        let (Some(boxed), Some(input)) = (doc.get_element_by_id("namebox"), doc.get_element_by_id("name")) else { return false };
+        if let Ok(input) = input.dyn_into::<web_sys::HtmlInputElement>() {
+            input.set_value(prefill);
+        }
+        let _ = boxed.remove_attribute("data-done");
+        let _ = boxed.remove_attribute("hidden");
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = prefill;
+        false
+    }
+}
+
+/// The name, once the player has pressed Save.
+fn take_name() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let doc = web_sys::window().and_then(|w| w.document())?;
+        let boxed = doc.get_element_by_id("namebox")?;
+        boxed.get_attribute("data-done")?;
+        let _ = boxed.remove_attribute("data-done");
+        let input = doc.get_element_by_id("name")?.dyn_into::<web_sys::HtmlInputElement>().ok()?;
+        Some(input.value())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
 }
 
 fn read_store() -> String {
@@ -2088,23 +2129,67 @@ mod tests {
     use super::*;
 
     fn entry(score: i32, combo: i32, gate: i32, at: u64) -> Entry {
-        Entry { score, combo, gate, at }
+        Entry { score, combo, gate, at, name: "Ember Fox".to_string() }
     }
 
     #[test]
     fn a_save_reads_back_what_was_written() {
-        let save = Save { best: 340, scores: vec![entry(120, 5, 2, 10), entry(340, 2, 3, 20)] };
+        let save = Save { best: 340, scores: vec![entry(120, 5, 2, 10), entry(340, 2, 3, 20)], last_name: "Ember Fox".to_string() };
         let back = parse_save(&format_save(&save));
         assert_eq!(back.best, 340);
         assert_eq!(back.scores.len(), 2);
         assert_eq!((back.scores[1].score, back.scores[1].combo, back.scores[1].gate, back.scores[1].at), (340, 2, 3, 20));
+        assert_eq!(back.scores[1].name, "Ember Fox");
+        assert_eq!(back.last_name, "Ember Fox");
     }
 
     #[test]
     fn a_save_from_another_version_is_discarded() {
-        let back = parse_save("3\n120 1\n");
+        let back = parse_save("4\n1\n120 1 1 5\n");
         assert!(back.scores.is_empty());
         assert_eq!(back.best, 0);
+    }
+
+    #[test]
+    fn every_how_to_play_card_fits_a_small_phone() {
+        let art = crate::atlas::load();
+        let session = Session::new(&art);
+        let (w, h) = (360.0, 640.0);
+        for (title, body, _, _) in LESSONS {
+            let fits = [32u16, 26, 22].into_iter().any(|s| session.measure(title, s) <= w - 40.0);
+            assert!(fits, "title too wide: {title}");
+            // Lay the body out the way the card does and measure its height.
+            let lh = session.heights.get(&20).copied().unwrap_or(24.0);
+            let mut height = 0.0;
+            for paragraph in body.split('\n') {
+                if paragraph.is_empty() {
+                    height += lh * 0.55;
+                    continue;
+                }
+                let mut line = String::new();
+                let mut lines = 1.0;
+                for word in paragraph.split(' ') {
+                    let trial = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                    if session.measure(&trial, 20) > w - 64.0 && !line.is_empty() {
+                        lines += 1.0;
+                        line = word.to_string();
+                    } else {
+                        line = trial;
+                    }
+                }
+                height += lines * lh;
+            }
+            // The text starts 72 px down and must end above the buttons.
+            assert!(72.0 + height < h - 108.0 - 16.0, "{title} runs into the buttons: {height}");
+        }
+    }
+
+    #[test]
+    fn names_are_cleaned_to_what_the_game_can_show() {
+        assert_eq!(clean_name("  Ana  Rita "), "Ana Rita");
+        assert_eq!(clean_name("Zoë ✨"), "Zo");
+        assert_eq!(clean_name("A very long name indeed"), "A very long");
+        assert_eq!(clean_name("   "), "Player");
     }
 
     #[test]
