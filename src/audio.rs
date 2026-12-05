@@ -114,9 +114,18 @@ mod tests {
 
     #[test]
     fn perfect_chords_climb_every_five() {
-        let note = |combo| (12.0 * (perfect_root(combo) / 523.25).log2()).round() as i32;
-        let got: Vec<i32> = [1, 4, 5, 9, 10, 15, 20, 25, 30, 35, 40, 45, 80, 85, 200].iter().map(|&c| note(c)).collect();
-        assert_eq!(got, [0, 0, 2, 2, 3, 5, 6, 8, 9, 10, 12, 14, 24, 24, 24]);
+        let notes = |combo| perfect_chord(combo).map(|hz| (12.0 * (hz / 523.25).log2()).round() as i32);
+        assert_eq!(notes(1), [0, 4, 7]);
+        assert_eq!(notes(4), [0, 4, 7]);
+        assert_eq!(notes(5), [0, 4, 9]);
+        assert_eq!(notes(25), [9, 12, 16]);
+        assert_eq!(notes(30), [12, 16, 19]);
+        assert_eq!(notes(60), [24, 28, 31]);
+        assert_eq!(notes(200), [24, 28, 31]);
+        // The top note never falls.
+        for combo in 1..60 {
+            assert!(notes(combo + 1)[2] >= notes(combo)[2], "×{combo}");
+        }
     }
 }
 
@@ -310,10 +319,9 @@ impl Web {
                 self.noise(0.0, 0.03, 0.05);
             }
             Cue::Perfect { combo } => {
-                let base = perfect_root(combo);
-                self.tone(base, 0.0, 0.16, 0.11);
-                self.tone(base * 1.25, 0.042, 0.16, 0.11);
-                self.tone(base * 1.5, 0.084, 0.16, 0.11);
+                for (i, hz) in perfect_chord(combo).into_iter().enumerate() {
+                    self.tone(hz, 0.042 * i as f64, 0.16, 0.11);
+                }
             }
             Cue::Hop => self.tone(988.0, 0.0, 0.055, 0.07),
             Cue::LineBegin => self.start_line(),
@@ -505,14 +513,17 @@ fn noise_buffer(ctx: &web_sys::AudioContext) -> Option<web_sys::AudioBuffer> {
     Some(buffer)
 }
 
-/// The root of a Perfect's chord. It starts on C5, then rises at ×5 and
-/// every 5 after: D, E♭, F, G♭, A♭, A, B♭, then C an octave up at ×40, and
-/// the same steps again from there, up to C two octaves up at ×80, where it stays.
+/// The notes of a Perfect's chord, low to high, played as a rising arpeggio.
+/// The track is in A minor at every gate, so the chords keep to its notes
+/// without F: C, Am, G, C, G, Am, one step up every five in the combo, the top
+/// note climbing the scale. Then the same again an octave higher, up to ×60,
+/// where it stays.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn perfect_root(combo: i32) -> f32 {
-    const STEPS: [i32; 8] = [0, 2, 3, 5, 6, 8, 9, 10];
-    let tier = (combo.clamp(1, 80) / 5) as usize;
-    let semis = STEPS[tier % 8] + 12 * (tier / 8) as i32;
-    523.25 * 2f32.powf(semis as f32 / 12.0)
+fn perfect_chord(combo: i32) -> [f32; 3] {
+    // Semitones above C5.
+    const VOICINGS: [[i32; 3]; 6] = [[0, 4, 7], [0, 4, 9], [2, 7, 11], [4, 7, 12], [7, 11, 14], [9, 12, 16]];
+    let tier = (combo.clamp(1, 60) / 5) as usize;
+    let lift = 12 * (tier / 6) as i32;
+    VOICINGS[tier % 6].map(|semis| 523.25 * 2f32.powf((semis + lift) as f32 / 12.0))
 }
 
