@@ -765,6 +765,10 @@ impl Session {
         self.run = run;
         self.clear_fx();
         self.card_focus = focus.or(perfect.map(|(_, x, z)| [x, z]));
+        // The Points and bonus card frames the run from its first scoring stone.
+        if scene == "start" {
+            self.card_focus = self.run.platforms.get(1).map(|p| [p.x, p.z]);
+        }
         self.snap();
         // The Perfects card shows the moment a Perfect lands.
         if let Some((combo, x, z)) = perfect {
@@ -1261,7 +1265,10 @@ impl Session {
             return;
         }
         // Lit lanterns stay in view behind the spark, so reach further back.
-        let first = (self.run.next_index - 16).max(0);
+        // The Points and bonus card counts stones: it shows every stone passed
+        // but the starting one, which scores nothing.
+        let counting = self.phase == Phase::Tutorial && self.drill.is_empty() && self.card_scene == "start";
+        let first = if counting { 1 } else { (self.run.next_index - 16).max(0) };
         let last = (self.run.platforms.len() as i32 - 1).min(self.run.next_index + 13);
         let mut stones: Vec<(i32, bool)> = Vec::new();
         for i in first..=last {
@@ -1284,7 +1291,7 @@ impl Session {
             };
             let at = self.project(draw.x, draw.z);
             let ahead = draw.z - self.run.pz;
-            let mut fade = self.distance_fade(ahead) * self.sky_band(at[1]);
+            let mut fade = if counting { 1.0 } else { self.distance_fade(ahead) } * self.sky_band(at[1]);
             if draw.gate_to > 0 && ahead > -0.4 {
                 fade = fade.max(0.92);
             }
