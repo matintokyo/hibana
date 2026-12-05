@@ -18,7 +18,7 @@ python3 -m http.server 8741
 
 Then open http://127.0.0.1:8741
 
-Tap, click, or Space works. The first tap also starts the sound.
+Tap, click, or Space works. The menus are silent; the music starts with the run.
 
 Two page options help when testing:
 

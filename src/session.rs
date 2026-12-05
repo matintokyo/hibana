@@ -282,9 +282,6 @@ pub struct Session {
     safe_top: f32,
     safe_bottom: f32,
     rng: u32,
-    title_clock: f32,
-    title_step: i32,
-    title_live: bool,
     gem_glint: [f32; 7],
     catches: Vec<([f32; 2], [f32; 2], usize, f32)>,
     perfects_seen: i32,
@@ -354,9 +351,6 @@ impl Session {
             safe_top: 0.0,
             safe_bottom: 0.0,
             rng: 1,
-            title_clock: 0.0,
-            title_step: 0,
-            title_live: false,
             gem_glint: [0.0; 7],
             catches: Vec::new(),
             perfects_seen: 0,
@@ -480,7 +474,6 @@ impl Session {
             self.follow(dt);
         }
         self.decay(dt);
-        self.title_music(dt, &mut cues);
         cues
     }
 
@@ -616,7 +609,6 @@ impl Session {
         self.flash_a = self.flash_a.max(0.12);
         self.clear_fx();
         self.snap();
-        self.title_live = false;
         cues.push(Cue::BeginRun);
         store_save(&self.save_now());
     }
@@ -632,7 +624,6 @@ impl Session {
             self.clear_fx();
             self.snap();
         }
-        self.title_live = false;
         cues.push(Cue::Title);
     }
 
@@ -664,7 +655,6 @@ impl Session {
         self.run = Run::new(1, kind);
         self.clear_fx();
         self.snap();
-        self.title_live = false;
         cues.push(Cue::BeginRun);
     }
 
@@ -830,29 +820,6 @@ impl Session {
         self.anchor_y = 0.46;
         self.phase = Phase::Over;
         self.flash_a = self.flash_a.max(0.22);
-    }
-
-    fn title_music(&mut self, dt: f32, cues: &mut Vec<Cue>) {
-        let menu = matches!(self.phase, Phase::Title | Phase::Scores) || (self.phase == Phase::Tutorial && self.drill.is_empty());
-        if !menu {
-            self.title_live = false;
-            return;
-        }
-        if !self.title_live {
-            self.title_live = true;
-            self.title_clock = 0.0;
-            self.title_step = 1;
-            cues.push(Cue::Title);
-            return;
-        }
-        self.title_clock += dt;
-        let hop = 1.0 / 2.22;
-        if self.title_clock < hop {
-            return;
-        }
-        self.title_clock %= hop;
-        cues.push(Cue::Stone { index: self.title_step, gate: 0, delay: 0.0 });
-        self.title_step = (self.title_step + 1) % 16;
     }
 
     fn decay(&mut self, dt: f32) {
