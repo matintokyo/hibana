@@ -118,7 +118,7 @@ const LESSONS: &[(&str, &str, &str, &str, &str)] = &[
     ("Jump the Rift", "A Rift is a stone with a glowing red edge.\n\nTap while you are on the stone before it, and the spark jumps over.\n\nRun over a Rift and the game ends.", "Practice", "bomb", "bomb"),
     ("Hold the Tether", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Let go on the square.\n\nLet go too early, or don't press at the circle, and the game ends.", "Practice", "line", "line"),
     ("Points and bonus", "Every stone you pass adds 1 point to your score.\n\nIt also adds 1 to your bonus, collected at the next lantern.", "Next", "", "start"),
-    ("Perfects and the multiplier", "Turn with the spark right over a bend's gold circle: that's a Perfect.\n\nEach Perfect in a row adds 1 to your multiplier, starting from ×0.\n\nTurn off center and the multiplier drops back to ×0.", "Next", "", "perfect"),
+    ("Perfect Combo", "Turn with the spark right over a bend's gold circle: that's a Perfect.\n\nEach Perfect in a row adds 1 to your multiplier, starting from ×0.\n\nTurn off center and the multiplier drops back to ×0.", "Next", "", "perfect"),
     ("Lanterns", "A lantern waits at the end of every 16 stones.\n\nPass it to add your bonus, times your multiplier, to your score. Then the bonus starts again.\n\nFall before the next lantern and the bonus is lost.", "Next", "", "lantern"),
     ("Gems", "Gems wait where the path splits.\n\nEach gem adds 50 to your bonus.\n\nCollect all seven colors for 1000 points.", "Done", "", "gem"),
 ];
@@ -1637,7 +1637,9 @@ impl Session {
             let y = top + if self.best > 0 && !self.drilling() { 132.0 } else { 108.0 };
             self.paint_bonus(frame, w * 0.5, y);
             self.paint_sockets(frame, top + 156.0);
-            self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
+            if !self.drilling() {
+                self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
+            }
             self.paint_coach(frame);
             if self.phase == Phase::Play {
                 self.paint_bonus_tag(frame);
