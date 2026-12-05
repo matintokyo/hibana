@@ -111,16 +111,16 @@ const GEMS: [[f32; 4]; 7] = [
 ];
 
 /// How to play, in order: each move's card is followed by its practice, then
-/// the cards on scoring. Each card is a title, its text, its button, and the
-/// practice that follows it, if any.
-const LESSONS: &[(&str, &str, &str, &str)] = &[
-    ("Veer", "Your spark races along a path of stones.\n\nTap to veer: the spark turns to the other side.\n\nTurn at each bend. Miss it and the spark falls off.", "Practice", "turn"),
-    ("Jump the Rift", "A Rift is a stone with a glowing red edge.\n\nTap while you are on the stone before it, and the spark jumps over.\n\nRun over a Rift and the game ends.", "Practice", "bomb"),
-    ("Hold the Tether", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Let go on the square.\n\nLet go too early, or don't press at the circle, and the game ends.", "Practice", "line"),
-    ("Points and bonus", "Every stone you pass adds 1 point to your score.\n\nIt also adds 1 to your bonus, collected at the next lantern.", "Next", ""),
-    ("Perfects and the multiplier", "Turn with the spark right over a bend's gold circle: that's a Perfect.\n\nEach Perfect in a row adds 1 to your multiplier, starting from ×0.\n\nTurn off center and the multiplier drops back to ×0.", "Next", ""),
-    ("Lanterns", "A lantern waits at the end of every 16 stones.\n\nPass it to add your bonus, times your multiplier, to your score. Then the bonus starts again.\n\nFall before the next lantern and the bonus is lost.", "Next", ""),
-    ("Gems", "Gems wait where the path splits.\n\nEach gem adds 50 to your bonus.\n\nCollect all seven colors for 1000 points.", "Done", ""),
+/// the cards on scoring. Each card is a title, its text, its button, the
+/// practice that follows it, if any, and the scene shown behind it.
+const LESSONS: &[(&str, &str, &str, &str, &str)] = &[
+    ("Veer", "Your spark races along a path of stones.\n\nTap to veer: the spark turns to the other side.\n\nTurn at each bend. Miss it and the spark falls off.", "Practice", "turn", "turn"),
+    ("Jump the Rift", "A Rift is a stone with a glowing red edge.\n\nTap while you are on the stone before it, and the spark jumps over.\n\nRun over a Rift and the game ends.", "Practice", "bomb", "bomb"),
+    ("Hold the Tether", "A Tether runs across three stones, from a circle to a square.\n\nPress on the circle and keep holding. Let go on the square.\n\nLet go too early, or don't press at the circle, and the game ends.", "Practice", "line", "line"),
+    ("Points and bonus", "Every stone you pass adds 1 point to your score.\n\nIt also adds 1 to your bonus, collected at the next lantern.", "Next", "", "start"),
+    ("Perfects and the multiplier", "Turn with the spark right over a bend's gold circle: that's a Perfect.\n\nEach Perfect in a row adds 1 to your multiplier, starting from ×0.\n\nTurn off center and the multiplier drops back to ×0.", "Next", "", "perfect"),
+    ("Lanterns", "A lantern waits at the end of every 16 stones.\n\nPass it to add your bonus, times your multiplier, to your score. Then the bonus starts again.\n\nFall before the next lantern and the bonus is lost.", "Next", "", "lantern"),
+    ("Gems", "Gems wait where the path splits.\n\nEach gem adds 50 to your bonus.\n\nCollect all seven colors for 1000 points.", "Done", "", "gem"),
 ];
 
 pub struct Edges {
@@ -261,6 +261,10 @@ pub struct Session {
     naming: Option<u64>,
     drill: &'static str,
     lesson: usize,
+    /// The scene behind the current How to play card, and the point the
+    /// camera frames with the spark.
+    card_scene: &'static str,
+    card_focus: Option<[f32; 2]>,
     drill_wait: f32,
     drill_retry: f32,
     final_score: i32,
@@ -333,6 +337,8 @@ impl Session {
             naming: None,
             drill: "",
             lesson: 0,
+            card_scene: "",
+            card_focus: None,
             drill_wait: 0.0,
             drill_retry: 0.0,
             final_score: 0,
@@ -437,6 +443,7 @@ impl Session {
                 }
                 self.last_name = name;
                 self.naming = None;
+                cues.push(Cue::Button);
                 store_save(&self.save_now());
             }
         }
@@ -539,6 +546,13 @@ impl Session {
 
     fn on_press(&mut self, input: &Edges, cues: &mut Vec<Cue>) {
         let pos = input.pos;
+        // Every button clicks, except those that start a run: Start and Retry
+        // open on the run's own beat.
+        if let Some(id) = self.hit(pos) {
+            if id != START {
+                cues.push(Cue::Button);
+            }
+        }
         match self.phase {
             Phase::Title => match self.hit(pos) {
                 Some(START) => self.start_run(cues),
@@ -546,6 +560,7 @@ impl Session {
                     self.phase = Phase::Tutorial;
                     self.lesson = 0;
                     self.drill = "";
+                    self.show_card_scene();
                 }
                 Some(SCORES) => {
                     self.phase = Phase::Scores;
@@ -653,6 +668,7 @@ impl Session {
             self.begin_drill(practice, cues);
         } else if self.lesson + 1 < LESSONS.len() {
             self.lesson += 1;
+            self.show_card_scene();
         } else {
             self.show_title(cues);
         }
@@ -661,6 +677,7 @@ impl Session {
     fn card_back(&mut self, cues: &mut Vec<Cue>) {
         if self.lesson > 0 {
             self.lesson -= 1;
+            self.show_card_scene();
             return;
         }
         self.show_title(cues);
@@ -687,6 +704,74 @@ impl Session {
             // Practice passed: on to the next card.
             self.drill = "";
             self.lesson = (self.lesson + 1).min(LESSONS.len() - 1);
+            self.show_card_scene();
+        }
+    }
+
+    /// Sets up the still scene behind the current card: a run paused with the
+    /// element the card explains just ahead of the spark.
+    fn show_card_scene(&mut self) {
+        let scene = LESSONS[self.lesson.min(LESSONS.len() - 1)].4;
+        let mut run = match scene {
+            "turn" | "bomb" | "line" => Run::new(1, scene),
+            _ => Run::new(7, ""),
+        };
+        // Where the element is, once it is a couple of stones ahead.
+        let element = |run: &Run| -> Option<[f32; 2]> {
+            let pz = run.pz;
+            let near = |z: f32| (1.6..=3.2).contains(&(z - pz));
+            let hit = |q: &crate::sim::Platform| match scene {
+                "turn" => q.corner,
+                "bomb" => q.bomb,
+                "line" => q.line_id != 0 && q.line_at == 0,
+                "lantern" => q.lantern,
+                "gem" => q.gem_color >= 0,
+                _ => false,
+            };
+            run.platforms
+                .iter()
+                .flat_map(|p| std::iter::once(p).chain(p.alt.as_deref()))
+                .find(|q| hit(q) && near(q.z))
+                .map(|q| [q.x, q.z])
+        };
+        // Play on with the bot until the scene is ready.
+        let mut focus = None;
+        let mut perfect: Option<(i32, f32, f32)> = None;
+        let mut guard = 0;
+        while run.alive && guard < 40_000 {
+            if scene == "start" && run.pz >= 7.0 {
+                break;
+            }
+            if scene != "start" && scene != "perfect" {
+                if let Some(at) = element(&run) {
+                    focus = Some(at);
+                    break;
+                }
+            }
+            run.bot_tick(TICK);
+            for event in run.step(TICK) {
+                if let Event::Perfect { combo, x, z } = event {
+                    if scene == "perfect" && combo >= 2 {
+                        perfect = Some((combo, x, z));
+                    }
+                }
+            }
+            if perfect.is_some() {
+                break;
+            }
+            guard += 1;
+        }
+        self.card_scene = scene;
+        self.run = run;
+        self.clear_fx();
+        self.card_focus = focus.or(perfect.map(|(_, x, z)| [x, z]));
+        self.snap();
+        // The Perfects card shows the moment a Perfect lands.
+        if let Some((combo, x, z)) = perfect {
+            let at = self.project(x, z);
+            self.floater(&format!("PERFECT  ×{combo}"), [at[0], at[1] - 34.0], GOLD, 26);
+            self.waves.push((at, 0.2, GOLD));
+            self.burst(at, 8, GOLD, 60.0);
         }
     }
 
@@ -863,15 +948,19 @@ impl Session {
                 i += 1;
             }
         }
-        self.waves.retain_mut(|w| {
-            w.1 -= dt;
-            w.1 > 0.0
-        });
-        for f in &mut self.floaters {
-            f.life -= dt;
-            f.pos[1] -= 42.0 * dt;
+        // A How to play card holds its scene still, effects and all.
+        let still = self.phase == Phase::Tutorial && self.drill.is_empty();
+        if !still {
+            self.waves.retain_mut(|w| {
+                w.1 -= dt;
+                w.1 > 0.0
+            });
+            for f in &mut self.floaters {
+                f.life -= dt;
+                f.pos[1] -= 42.0 * dt;
+            }
+            self.floaters.retain(|f| f.life > 0.0);
         }
-        self.floaters.retain(|f| f.life > 0.0);
         let target = if self.dark() {
             1.0 - smooth(LANTERN_FULL, LANTERN_REACH, self.run.pz - self.light_z)
         } else {
@@ -1007,16 +1096,28 @@ impl Session {
     }
 
     fn snap(&mut self) {
-        self.cam_x = self.run.px;
-        self.cam_z = self.run.pz + 0.25;
+        let [x, z] = self.cam_target();
+        self.cam_x = x;
+        self.cam_z = z;
         self.cam_zoom = self.desired_zoom();
+    }
+
+    /// Where the camera aims: the spark, or on a How to play card, halfway
+    /// between the spark and what the card shows.
+    fn cam_target(&self) -> [f32; 2] {
+        let spark = [self.run.px, self.run.pz + 0.25];
+        match self.card_focus {
+            Some(f) if self.phase == Phase::Tutorial && self.drill.is_empty() => [(spark[0] + f[0]) * 0.5, (spark[1] + f[1]) * 0.5],
+            _ => spark,
+        }
     }
 
     fn follow(&mut self, dt: f32) {
         let kx = 1.0 - (-9.0 * dt).exp();
         let kz = 1.0 - (-7.5 * dt).exp();
-        self.cam_x += (self.run.px - self.cam_x) * kx;
-        self.cam_z += (self.run.pz + 0.25 - self.cam_z) * kz;
+        let [x, z] = self.cam_target();
+        self.cam_x += (x - self.cam_x) * kx;
+        self.cam_z += (z - self.cam_z) * kz;
         let target = self.desired_zoom();
         let rate = if target < self.cam_zoom { 2.4 } else { 0.7 };
         self.cam_zoom += (target - self.cam_zoom) * (1.0 - (-rate * dt).exp());
@@ -1324,11 +1425,14 @@ impl Session {
             let ahead = z - self.run.pz;
             // A gate passed stays, with its lantern, until it leaves the screen.
             let fade = if ahead > 13.5 { (1.0 - (ahead - 13.5) / 2.5).clamp(0.0, 1.0) } else { 1.0 };
+            let sc = 0.295 * r * self.cam_zoom;
+            // Like the stones, an arch fades out near the top of the screen,
+            // where the score or a card's text sits.
+            let fade = fade * self.sky_band(at[1] - 300.0 * sc);
             if fade < 0.02 {
                 continue;
             }
             let shade = self.light_at(x, z).max(0.35);
-            let sc = 0.295 * r * self.cam_zoom;
             self.sprite(&mut frame.back, TEX_ARCH, false, [at[0], at[1] - 88.0 * sc], [880.0 * sc, 720.0 * sc], [0.0, 0.0, 1.0, 1.0], [shade, shade, shade, fade], 0.0, 0.0, 0.0);
             let number_at = [at[0], at[1] + (252.0 - 448.0) * sc];
             self.text(&mut frame.back, &format!("{}", gate_to + 1), 20, number_at[0], number_at[1] - 12.0, [CREAM[0], CREAM[1], CREAM[2], fade], 1, 1.0);
@@ -1544,13 +1648,21 @@ impl Session {
             self.button(frame, SCORES, "Scores", x, y + 132.0, bw, 52.0, false);
         }
         if self.phase == Phase::Tutorial && self.drill.is_empty() {
-            self.dim(frame, 0.42);
+            // The card's scene shows through, with its hints.
+            self.dim(frame, 0.25);
+            self.paint_coach(frame);
             let page = LESSONS[self.lesson.min(LESSONS.len() - 1)];
             let (title, body, next) = (page.0, page.1, page.2);
             // A long title steps down a size to fit the screen.
             let size = [32u16, 26, 22].into_iter().find(|s| self.measure(title, *s) <= w - 40.0).unwrap_or(22);
             self.text(&mut frame.hud, title, size, w * 0.5, top + 16.0, CREAM, 1, 1.0);
-            self.text_block(&mut frame.hud, body, 20, 32.0, top + 72.0, w - 64.0, [CREAM[0], CREAM[1], CREAM[2], 0.92]);
+            let used = self.text_block(&mut frame.hud, body, 20, 32.0, top + 72.0, w - 64.0, [CREAM[0], CREAM[1], CREAM[2], 0.92]);
+            // The Points and bonus card shows the score and bonus as they look in play.
+            if self.card_scene == "start" {
+                let y = top + 72.0 + used + 36.0;
+                self.text(&mut frame.hud, &self.run.score.to_string(), 64, w * 0.5, y, CREAM, 1, 1.0);
+                self.paint_bonus(frame, w * 0.5, y + 74.0);
+            }
             let bw = (w - 80.0).min(240.0);
             let x = (w - bw) * 0.5;
             let y = h - bottom - 108.0;
@@ -1708,10 +1820,12 @@ impl Session {
         let next = self.run.next_index;
         let mut hints: Vec<(usize, &'static str)> = Vec::new();
         let mut tether: i32 = 0;
-        if self.drilling() && !self.run.drill_passed() {
+        let card = self.phase == Phase::Tutorial && self.drill.is_empty();
+        let lesson = if card { self.card_scene } else { self.drill };
+        if (self.drilling() && !self.run.drill_passed()) || card {
             let start = (next - 1).max(0) as usize;
             for (i, p) in self.run.platforms.iter().enumerate().skip(start) {
-                let hint = match self.drill {
+                let hint = match lesson {
                     "turn" if p.corner => "TAP",
                     "bomb" if p.bomb => "JUMP",
                     "line" if p.line_id != 0 && p.line_at == 0 => "HOLD",
@@ -2155,7 +2269,7 @@ mod tests {
         let art = crate::atlas::load();
         let session = Session::new(&art);
         let (w, h) = (360.0, 640.0);
-        for (title, body, _, _) in LESSONS {
+        for (title, body, _, _, _) in LESSONS {
             let fits = [32u16, 26, 22].into_iter().any(|s| session.measure(title, s) <= w - 40.0);
             assert!(fits, "title too wide: {title}");
             // Lay the body out the way the card does and measure its height.
@@ -2190,6 +2304,39 @@ mod tests {
         assert_eq!(clean_name("Zoë ✨"), "Zo");
         assert_eq!(clean_name("A very long name indeed"), "A very long");
         assert_eq!(clean_name("   "), "Player");
+    }
+
+    #[test]
+    fn every_card_scene_shows_its_element_ahead() {
+        let art = crate::atlas::load();
+        let mut session = Session::new(&art);
+        for i in 0..LESSONS.len() {
+            session.lesson = i;
+            session.show_card_scene();
+            let run = &session.run;
+            assert!(run.alive, "card {i}: the run should still be going");
+            let scene = LESSONS[i].4;
+            if scene == "start" {
+                continue;
+            }
+            if scene == "perfect" {
+                assert!(session.floaters.iter().any(|f| f.text.starts_with("PERFECT")), "the Perfects card should show a Perfect");
+                assert!(session.run.combo >= 2);
+                continue;
+            }
+            let found = run.platforms.iter().flat_map(|p| std::iter::once(p).chain(p.alt.as_deref())).any(|q| {
+                let hit = match scene {
+                    "turn" => q.corner,
+                    "bomb" => q.bomb,
+                    "line" => q.line_id != 0 && q.line_at == 0,
+                    "lantern" => q.lantern,
+                    "gem" => q.gem_color >= 0,
+                    _ => false,
+                };
+                hit && (1.6..=3.2).contains(&(q.z - run.pz))
+            });
+            assert!(found, "card {i} ({scene}): its element is not just ahead");
+        }
     }
 
     #[test]

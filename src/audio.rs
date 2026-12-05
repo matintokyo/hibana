@@ -21,6 +21,8 @@ pub enum Cue {
     Fanfare,
     Title,
     Pause,
+    /// A button was pressed.
+    Button,
 }
 
 /// The drum and bass score, one step per stone. Only the browser plays it,
@@ -143,7 +145,7 @@ impl Audio {
             if matches!(cue, Cue::BeginRun | Cue::Title) {
                 self.paused = false;
             }
-            if self.paused && !matches!(cue, Cue::Die | Cue::Title | Cue::BeginRun) {
+            if self.paused && !matches!(cue, Cue::Die | Cue::Title | Cue::BeginRun | Cue::Button) {
                 continue;
             }
             #[cfg(target_arch = "wasm32")]
@@ -268,7 +270,15 @@ impl Web {
                 self.cut_beats();
                 self.silence_bass();
                 self.stop_line();
-                self.stone(0, 0);
+                // A run opens on its downbeat; the menus are silent.
+                if matches!(cue, Cue::BeginRun) {
+                    self.stone(0, 0);
+                }
+            }
+            Cue::Button => {
+                // A soft, bright click, unlike any beat.
+                self.tone(1320.0, 0.0, 0.05, 0.06);
+                self.tone(1980.0, 0.0, 0.035, 0.025);
             }
             Cue::Pause | Cue::Die => {
                 self.cut_beats();
