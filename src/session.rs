@@ -1637,7 +1637,9 @@ impl Session {
             let y = top + if self.best > 0 && !self.drilling() { 132.0 } else { 108.0 };
             self.paint_bonus(frame, w * 0.5, y);
             self.paint_sockets(frame, top + 156.0);
-            self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
+            if !self.drilling() {
+                self.button(frame, PAUSE, "II", w - 64.0, top + 8.0, 48.0, 36.0, false);
+            }
             self.paint_coach(frame);
             if self.phase == Phase::Play {
                 self.paint_bonus_tag(frame);
