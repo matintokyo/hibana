@@ -202,12 +202,13 @@ struct Hold {
 }
 
 /// A finished run, as kept for the High Scores lists.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Entry {
     score: i32,
     combo: i32,
     gate: i32,
     at: u64,
+    name: String,
 }
 
 impl Entry {
@@ -232,6 +233,8 @@ fn ranked(entries: &[Entry], tab: u8) -> Vec<Entry> {
 struct Save {
     best: i32,
     scores: Vec<Entry>,
+    /// The name last entered, offered again next time.
+    last_name: String,
 }
 
 pub struct Session {
@@ -253,6 +256,9 @@ pub struct Session {
     scores: Vec<Entry>,
     /// Which High Scores list is shown: by score, best combo, or gate.
     scores_tab: u8,
+    /// The name last entered, and the run waiting for its name, if any.
+    last_name: String,
+    naming: Option<u64>,
     drill: &'static str,
     lesson: usize,
     drill_wait: f32,
@@ -323,6 +329,8 @@ impl Session {
             best: save.best,
             scores: save.scores,
             scores_tab: 0,
+            last_name: save.last_name,
+            naming: None,
             drill: "",
             lesson: 0,
             drill_wait: 0.0,
@@ -419,6 +427,17 @@ impl Session {
                 }
                 Phase::Paused => self.resume(&mut cues),
                 _ => {}
+            }
+        }
+        if let Some(at) = self.naming {
+            if let Some(raw) = take_name() {
+                let name = clean_name(&raw);
+                if let Some(entry) = self.scores.iter_mut().find(|e| e.at == at) {
+                    entry.name = name.clone();
+                }
+                self.last_name = name;
+                self.naming = None;
+                store_save(&self.save_now());
             }
         }
         // The run moves in whole ticks. Time short of a tick waits in the bank.
@@ -788,7 +807,9 @@ impl Session {
         self.new_combo = self.final_score > 0 && self.final_combo > best_combo;
         self.new_gate = self.final_score > 0 && self.final_gate > best_gate && !self.scores.is_empty();
         if self.final_score > 0 {
-            self.scores.push(Entry { score: self.final_score, combo: self.final_combo, gate: self.final_gate, at: now_ms() / 1000 });
+            let at = now_ms() / 1000;
+            let name = if self.last_name.is_empty() { "Player".to_string() } else { self.last_name.clone() };
+            self.scores.push(Entry { score: self.final_score, combo: self.final_combo, gate: self.final_gate, at, name });
             // Keep every run that is in the top 10 of any of the three lists.
             let mut keep: Vec<Entry> = Vec::new();
             for tab in 0..3 {
@@ -798,7 +819,12 @@ impl Session {
                     }
                 }
             }
+            let made_it = keep.iter().any(|k| k.at == at && k.score == self.final_score);
             self.scores = keep;
+            // A run in a top ten asks for the player's name.
+            if made_it && ask_name(&self.last_name) {
+                self.naming = Some(at);
+            }
             self.best = self.scores.iter().map(|e| e.score).max().unwrap_or(0);
         }
         self.showed_new = self.final_score > previous && self.final_score > 0;
@@ -1562,16 +1588,18 @@ impl Session {
             } else {
                 let tab = self.scores_tab;
                 let dim = [CREAM[0], CREAM[1], CREAM[2], 0.6];
+                // Each run: the list's value and the name, then the other two values.
                 for (i, e) in ranked(&self.scores, tab).iter().enumerate() {
-                    let y = top + 124.0 + i as f32 * 34.0;
+                    let y = top + 120.0 + i as f32 * 46.0;
                     let (main, rest) = match tab {
                         1 => (format!("×{}", e.combo), format!("{}  ·  Gate {}", e.score, e.gate)),
                         2 => (format!("Gate {}", e.gate), format!("{}  ·  ×{}", e.score, e.combo)),
                         _ => (format!("{}", e.score), format!("×{}  ·  Gate {}", e.combo, e.gate)),
                     };
                     self.text(&mut frame.hud, &main, 20, 32.0, y, GOLD, 0, 1.0);
-                    self.text(&mut frame.hud, &rest, 16, w * 0.5 + 8.0, y + 2.0, dim, 1, 1.0);
-                    self.text(&mut frame.hud, &stamp(e.at), 16, w - 32.0, y + 2.0, dim, 2, 1.0);
+                    self.text(&mut frame.hud, &e.name, 20, 118.0, y, CREAM, 0, 1.0);
+                    self.text(&mut frame.hud, &stamp(e.at), 16, w - 32.0, y + 3.0, dim, 2, 1.0);
+                    self.text(&mut frame.hud, &rest, 16, 118.0, y + 24.0, dim, 0, 1.0);
                 }
             }
             let bw = (w - 80.0).min(240.0);
@@ -1921,7 +1949,7 @@ impl Session {
     }
 
     fn save_now(&self) -> Save {
-        Save { best: self.best, scores: self.scores.clone() }
+        Save { best: self.best, scores: self.scores.clone(), last_name: self.last_name.clone() }
     }
 }
 
@@ -1982,35 +2010,91 @@ fn store_save(save: &Save) {
 }
 
 fn format_save(save: &Save) -> String {
-    let mut out = format!("{SAVE_VERSION}\n{}\n", save.scores.len());
+    let mut out = format!("{SAVE_VERSION}\n{}\n{}\n", save.last_name, save.scores.len());
     for e in &save.scores {
-        out.push_str(&format!("{} {} {} {}\n", e.score, e.combo, e.gate, e.at));
+        out.push_str(&format!("{} {} {} {} {}\n", e.score, e.combo, e.gate, e.at, e.name));
     }
     out
 }
 
 /// While the game is in development, a save from another version is
 /// discarded rather than converted.
-const SAVE_VERSION: &str = "4";
+const SAVE_VERSION: &str = "5";
 
 fn parse_save(raw: &str) -> Save {
     let mut lines = raw.lines();
     if lines.next() != Some(SAVE_VERSION) {
         lines = "".lines();
     }
+    let last_name = clean_name(lines.next().unwrap_or(""));
+    let last_name = if last_name == "Player" { String::new() } else { last_name };
     let n: usize = lines.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut scores = Vec::new();
     for _ in 0..n {
         let Some(line) = lines.next() else { break };
-        let v: Vec<u64> = line.split_whitespace().filter_map(|s| s.parse().ok()).collect();
-        if let [score, combo, gate, at] = v[..] {
-            if score > 0 {
-                scores.push(Entry { score: score as i32, combo: combo as i32, gate: gate as i32, at });
-            }
+        let mut parts = line.splitn(5, ' ');
+        let mut num = || parts.next().and_then(|s| s.parse::<u64>().ok());
+        let (Some(score), Some(combo), Some(gate), Some(at)) = (num(), num(), num(), num()) else { continue };
+        let name = clean_name(parts.next().unwrap_or(""));
+        if score > 0 {
+            scores.push(Entry { score: score as i32, combo: combo as i32, gate: gate as i32, at, name });
         }
     }
     let best = scores.iter().map(|e| e.score).max().unwrap_or(0);
-    Save { best, scores }
+    Save { best, scores, last_name }
+}
+
+/// A name as the game can show it: letters, digits, spaces and the plain
+/// punctuation the font has, at most 12 characters. Empty becomes "Player".
+fn clean_name(raw: &str) -> String {
+    let kept: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " .,'!?-:;/&+()[]".contains(*c))
+        .collect();
+    let words: Vec<&str> = kept.split_whitespace().collect();
+    let name: String = words.join(" ").chars().take(12).collect();
+    let name = name.trim().to_string();
+    if name.is_empty() { "Player".to_string() } else { name }
+}
+
+/// Shows the name box over the game, filled with `prefill`. False when
+/// there is no box to show, as in the desktop build.
+fn ask_name(prefill: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return false };
+        let (Some(boxed), Some(input)) = (doc.get_element_by_id("namebox"), doc.get_element_by_id("name")) else { return false };
+        if let Ok(input) = input.dyn_into::<web_sys::HtmlInputElement>() {
+            input.set_value(prefill);
+        }
+        let _ = boxed.remove_attribute("data-done");
+        let _ = boxed.remove_attribute("hidden");
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = prefill;
+        false
+    }
+}
+
+/// The name, once the player has pressed Save.
+fn take_name() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let doc = web_sys::window().and_then(|w| w.document())?;
+        let boxed = doc.get_element_by_id("namebox")?;
+        boxed.get_attribute("data-done")?;
+        let _ = boxed.remove_attribute("data-done");
+        let input = doc.get_element_by_id("name")?.dyn_into::<web_sys::HtmlInputElement>().ok()?;
+        Some(input.value())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
 }
 
 fn read_store() -> String {
@@ -2045,21 +2129,23 @@ mod tests {
     use super::*;
 
     fn entry(score: i32, combo: i32, gate: i32, at: u64) -> Entry {
-        Entry { score, combo, gate, at }
+        Entry { score, combo, gate, at, name: "Ember Fox".to_string() }
     }
 
     #[test]
     fn a_save_reads_back_what_was_written() {
-        let save = Save { best: 340, scores: vec![entry(120, 5, 2, 10), entry(340, 2, 3, 20)] };
+        let save = Save { best: 340, scores: vec![entry(120, 5, 2, 10), entry(340, 2, 3, 20)], last_name: "Ember Fox".to_string() };
         let back = parse_save(&format_save(&save));
         assert_eq!(back.best, 340);
         assert_eq!(back.scores.len(), 2);
         assert_eq!((back.scores[1].score, back.scores[1].combo, back.scores[1].gate, back.scores[1].at), (340, 2, 3, 20));
+        assert_eq!(back.scores[1].name, "Ember Fox");
+        assert_eq!(back.last_name, "Ember Fox");
     }
 
     #[test]
     fn a_save_from_another_version_is_discarded() {
-        let back = parse_save("3\n120 1\n");
+        let back = parse_save("4\n1\n120 1 1 5\n");
         assert!(back.scores.is_empty());
         assert_eq!(back.best, 0);
     }
@@ -2096,6 +2182,14 @@ mod tests {
             // The text starts 72 px down and must end above the buttons.
             assert!(72.0 + height < h - 108.0 - 16.0, "{title} runs into the buttons: {height}");
         }
+    }
+
+    #[test]
+    fn names_are_cleaned_to_what_the_game_can_show() {
+        assert_eq!(clean_name("  Ana  Rita "), "Ana Rita");
+        assert_eq!(clean_name("Zoë ✨"), "Zo");
+        assert_eq!(clean_name("A very long name indeed"), "A very long");
+        assert_eq!(clean_name("   "), "Player");
     }
 
     #[test]
