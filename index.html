@@ -100,6 +100,18 @@
             color: #F6F1E7;
             font: 700 18px Inter, sans-serif;
         }
+        /* Shown over everything while a phone is held sideways. */
+        #upright {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #06070E;
+            font: 500 20px Inter, sans-serif;
+            z-index: 3;
+        }
+        #upright[hidden] { display: none; }
     </style>
 </head>
 <body>
@@ -114,6 +126,7 @@
             <button type="submit">Save</button>
         </form>
     </div>
+    <div id="upright" hidden>Turn your phone upright to play</div>
     <script type="module" src="src/main.js"></script>
 </body>
 </html>

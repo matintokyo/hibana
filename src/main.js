@@ -10,12 +10,18 @@ import { Painter } from './painter.js';
 import { Audio } from './audio.js';
 
 const $ = id => document.getElementById(id);
-const canvas = $('stage'), message = $('msg'), nameBox = $('namebox'), nameInput = $('name');
+const canvas = $('stage'), message = $('msg'), nameBox = $('namebox'), nameInput = $('name'), upright = $('upright');
 const options = new URLSearchParams(location.search);
 const bot = options.get('bot') === '1'; // ?bot=1 plays by itself
 const forceGl = options.get('gl') === '1'; // ?gl=1 draws with WebGL2
 /** A longer gap between frames than this, as after a stall, is cut short. */
 const LONGEST_FRAME = 0.1;
+/**
+ * A phone held sideways. The game needs a tall screen, and Safari on iPhone
+ * gives a page no way to lock the screen upright, so the game stops and asks.
+ * The least width keeps an upright phone out when its keyboard is open.
+ */
+const sideways = matchMedia('(orientation: landscape) and (pointer: coarse) and (max-height: 500px) and (min-width: 500px)');
 
 const audio = new Audio();
 const session = new Session(askName);
@@ -104,6 +110,8 @@ function tick(now) {
   const dt = Math.min(LONGEST_FRAME, Math.max(0, (now - (last ?? now)) / 1000));
   last = now;
   fit();
+  upright.hidden = !sideways.matches;
+  if (sideways.matches) input.hidden = true; // stops the run, as leaving the page does
   input.downAgo = (now - input.downAt) / 1000;
   audio.play(session.update(dt, input));
   clearInput();

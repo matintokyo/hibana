@@ -1,12 +1,9 @@
 // The game's pictures, computed while it loads. Each is { w, h, data }, with
 // four bytes a pixel: red, green, blue and alpha. Nothing here needs a browser.
 
+import { clamp, lerp, ramp, smooth } from './math.js';
+
 const { abs, exp, sin, cos, sqrt, hypot, min, max, floor, round, PI } = Math;
-const clamp = (v, lo = 0, hi = 1) => min(hi, max(lo, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-/** 0 below `a`, 1 above `b`, and a straight or a smooth climb between. */
-const ramp = (a, b, x) => clamp((x - a) / (b - a));
-const smooth = (a, b, x) => { const t = ramp(a, b, x); return t * t * (3 - 2 * t); };
 /** A bell curve: 1 at 0, and 1/e at `width`. */
 const bell = (x, width) => exp(-((x / width) ** 2));
 

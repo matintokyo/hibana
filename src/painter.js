@@ -3,8 +3,9 @@
 // rectangles in a Frame, which the renderer hands to the GPU.
 
 import { TEX, PLAIN, QUIET, ROUND } from './frame.js';
-import { PIX_X, PIX_Z, WAVE_TIME, clamp, smooth } from './session.js';
-import { PERFECT_DIST } from './sim.js';
+import { clamp, lerp, smooth } from './math.js';
+import { PIX_X, PIX_Z, WAVE_TIME } from './session.js';
+import { PERFECT_DIST, bendWindow } from './sim.js';
 import { tether, zone } from './marks.js';
 import { TABS, ranked } from './save.js';
 import { LESSONS, PRACTICE } from './lessons.js';
@@ -378,14 +379,13 @@ export class Painter {
       this.prop(light, 'ring', ...at, side, side, fade(color, u));
     }
     for (const f of s.floaters) this.text(frame.front, f.text, f.size, f.x, f.y, fade(f.color, clamp(f.life / f.max, 0, 1)));
-    const mix = (a, b, t) => a + (b - a) * t;
     for (const { from, amount, t } of s.flies) {
       const e = smooth(0, 1, t);
-      this.label(`+${amount}`, 32, mix(from[0], this.w * 0.5, e), mix(from[1], s.view.top + 40, e) - 16, fade(GOLD, min(1, (1 - t) / 0.15)), 0.5, 1.2 - 0.2 * e);
+      this.label(`+${amount}`, 32, lerp(from[0], this.w * 0.5, e), lerp(from[1], s.view.top + 40, e) - 16, fade(GOLD, min(1, (1 - t) / 0.15)), 0.5, 1.2 - 0.2 * e);
     }
     for (const { from, color, t } of s.catches) {
-      const e = smooth(0, 1, t), [x, y] = this.socketAt(color), side = 192 * mix(0.36, 0.15, e) * s.zoom;
-      this.prop(solid, 'gem', mix(from[0], x, e), mix(from[1], y, e), side, side, fade(GEMS[color], min(1, (1 - t) / 0.14)));
+      const e = smooth(0, 1, t), [x, y] = this.socketAt(color), side = 192 * lerp(0.36, 0.15, e) * s.zoom;
+      this.prop(solid, 'gem', lerp(from[0], x, e), lerp(from[1], y, e), side, side, fade(GEMS[color], min(1, (1 - t) / 0.14)));
     }
   }
 
@@ -560,7 +560,7 @@ export class Painter {
     let line = null; // the Tether being taught
     if (s.phase === 'play') {
       const near = p => p && p.z - pz <= 9;
-      const bend = platforms.filter(p => p.corner).slice(0, 2).find(p => p.z + p.r * 0.72 >= pz);
+      const bend = platforms.filter(p => p.corner).slice(0, 2).find(p => p.z + bendWindow(p) >= pz);
       const rift = platforms.find(p => p.bomb);
       line = platforms.find(opens);
       if (near(bend)) hints.push([bend, 'TAP']);
