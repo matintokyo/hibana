@@ -37,6 +37,8 @@ Two page options help when testing:
 
 The run also pauses when the page is hidden. Tap or press Esc to continue.
 
+The game is played upright. Safari on iPhone does not let a page lock the screen that way, so a phone held sideways pauses the run and shows a message to turn it back.
+
 ## How a run works
 
 The spark always moves forward and to one side at the same speed. A tap switches the side. The stones are diamonds, and leaving them ends the run.
@@ -45,7 +47,7 @@ The spark always moves forward and to one side at the same speed. A tap switches
 
 **Lanterns.** A lantern stands on every bar line, every 16 stones. Passing one lights it, and it lights the track around it. The farther you go from it, the darker the track gets, until only the stones near the spark are lit. Rifts and Tethers light themselves, so they still show in the dark.
 
-**Rifts.** A Rift is a mine set into a straight stone: a plate of dark glass with a glowing trigger, a ring of warning stripes, and fractures glowing orange. It turns green once hopped. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
+**Rifts.** A Rift is a mine set into a straight stone: a plate of dark glass with a glowing trigger, a ring of warning stripes, and an edge glowing red. It turns green once hopped. Tap while you are on the stone before it and the spark hops it, still facing the same way. Land on it and the run ends.
 
 **Tethers.** A Tether is cut into three straight stones: a circle on the first, a square on the last, and a channel between them, with light running from the circle to the square. Press on the circle, hold, and release on the square. The Tether turns green where you held. Letting go early, or passing the circle without holding, ends the run.
 
@@ -55,7 +57,7 @@ Rifts and Tethers appear more often at each gate, up to a limit.
 
 Every run, the first two bends show their Perfect zone on the stone with **TAP** above it, the first Rift is marked **JUMP**, and the first Tether **HOLD** and **RELEASE**.
 
-When a run ends, the result screen names the cause (Too soon, Too late, Off the edge, Into the Rift, or Tether broke) and shows the score, the run's best combo (the most Perfects in a row), and the gate reached. Each is gold when it beats every earlier run.
+When a run ends, the result screen names the cause (Too soon, Too late, Off the edge, Into the Rift, or Tether broke) and shows the score, the run's best combo (the most Perfects in a row), and the gate reached. A record score has NEW BEST above it, and a record combo or gate is gold.
 
 ## Scoring
 
@@ -102,6 +104,7 @@ npm test
 | `src/main.js` | Starts the game, takes input, and runs the frame clock. |
 | `src/sim.js` | The rules: the track, its bends, forks and hazards, scoring, and the bot. It draws nothing. |
 | `src/session.js` | Screens, camera, effects, How to play, and results. |
+| `src/math.js` | The small sums the other files share. |
 | `src/lessons.js`, `colors.js`, `save.js` | The How to play cards, the colors, and what is kept between visits. |
 | `src/painter.js` | Turns the session into rectangles for each frame: the scene, the HUD, and the menus. |
 | `src/marks.js` | Builds the Tether marks and the Perfect zone. |
@@ -115,8 +118,8 @@ npm test
 
 The game downloads no pictures. `src/pictures.js` computes each one from formulas while the game loads: the stones, gates, lanterns, gems, moon and hills. They come out the same on every device. The only picture files are the page icons, `favicon.png` and `apple-touch-icon.png`, because browsers and iOS load those themselves.
 
-The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`. The game loads `inter-500.woff2` and `inter-700.woff2`, which hold only the characters it uses. They are cut from the full fonts next to them with [fonttools](https://github.com/fonttools/fonttools):
+The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`. The game loads `inter-500.woff2` and `inter-700.woff2`, which hold only the characters it uses. They are cut from Inter's full `Inter-Medium.ttf` and `Inter-Bold.ttf`, which are not kept here, with [fonttools](https://github.com/fonttools/fonttools):
 
 ```bash
-pyftsubset assets/fonts/Inter-Bold.ttf --unicodes="U+20-7E,U+D7,U+B7,U+2013,U+2014,U+2026" --layout-features="" --flavor=woff2 --output-file=assets/fonts/inter-700.woff2
+pyftsubset Inter-Bold.ttf --unicodes="U+20-7E,U+D7,U+B7,U+2013,U+2014,U+2026" --layout-features="" --flavor=woff2 --output-file=assets/fonts/inter-700.woff2
 ```

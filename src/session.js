@@ -1,6 +1,7 @@
 // The game around a run: its screens, the camera, the effects, How to play,
 // and saves. The rules are in sim.js, and painter.js draws what is here.
 
+import { clamp, smooth } from './math.js';
 import { Run, SUBSTEP, GEM_SCORE, SET_SCORE, DEATH } from './sim.js';
 import { load, store, cleanName, keepers, record } from './save.js';
 import { LESSONS } from './lessons.js';
@@ -26,11 +27,6 @@ const CATCH_TIME = 0.46;
 /** Two turns closer together than this count as one press. */
 const FLIP_LOCK = 0.055;
 
-export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-export function smooth(e0, e1, x) {
-  const t = clamp((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
 /** The share of the way to a target to move in `dt` seconds, so easing looks the same at any frame rate. */
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 

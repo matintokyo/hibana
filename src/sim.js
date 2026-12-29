@@ -2,6 +2,8 @@
 // the same rate. A tap flips the sign of x. Stones are diamonds. A centered
 // flip at a bend stays on the stones. Nothing here draws or makes a sound.
 
+import { clamp } from './math.js';
+
 export const MAX_SPEED = 5.15;
 export const BASE_SPEED = 2.22;
 export const PRACTICE_SPEED = 1.55;
@@ -9,6 +11,8 @@ export const GATE_SPEEDS = [2.22, 2.71, 3.20, 3.69, 4.18, 4.66, 5.15];
 export const GATE_BARS = [1, 2, 4, 6, 8, 12, 16];
 export const PERFECT_DIST = 0.26;
 export const NEAR_DIST = 0.52;
+/** How far before or after a bend's center, in z, a turn still counts as that bend's. */
+export const bendWindow = p => p.r * 0.72;
 /** The longest stretch of time, in seconds, moved between two looks at the stones. */
 export const SUBSTEP = 0.004;
 /** A lantern stands on every bar line, so a lantern stretch is one bar. */
@@ -32,7 +36,6 @@ export const DEATH = {
   edge: 'Off the edge',
 };
 
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const same = (a, b) => Math.abs(a - b) < 1e-4;
 const isLantern = i => i > 0 && i % BAR === 0;
 const radiusFor = i => 1.14 + (1.045 - 1.14) * clamp(i / 90, 0, 1);
@@ -203,9 +206,10 @@ export class Run {
   }
 
   /** Whether the last turn lies in a bend's window and heads out its way. */
-  turnFits(p) {
-    return this.flipValid && Math.abs(this.flipZ - p.z) <= p.r * 0.72 && this.lat * p.exit > 0;
-  }
+  turnFits(p) { return this.turnedAt(p) && this.lat * p.exit > 0; }
+
+  /** Whether the last turn lies in a bend's window, whichever way it heads. */
+  turnedAt(p) { return this.flipValid && Math.abs(this.flipZ - p.z) <= bendWindow(p); }
 
   tryHop() {
     const bomb = this.bombWindow();
@@ -300,7 +304,7 @@ export class Run {
     // A bend passed without a turn closes at the end of its window. Missing a
     // fork's split is no miss: either branch is safe.
     const open = this.openBend;
-    if (open && this.pz > open.z + open.r * 0.72) {
+    if (open && this.pz > open.z + bendWindow(open)) {
       this.openBend = null;
       this.judged = open.i;
       if (!open.choice) this.resetCombo(open, events);
@@ -325,14 +329,7 @@ export class Run {
     }
     // A bend is judged when its turn happens. Passing its center without a
     // turn leaves it open until the end of its window.
-    if (this.isBend(p) && p.i !== this.judged) {
-      if (this.turnFits(p)) {
-        this.judged = p.i;
-        this.scoreBend(p, events);
-      } else {
-        this.openBend = p;
-      }
-    }
+    if (this.isBend(p) && p.i !== this.judged) this.openBend = p;
     if (p.lantern) {
       this.score += this.bonus * this.combo;
       events.push({ type: 'bank', bonus: this.bonus, mult: this.combo, x: p.x, z: p.z });
@@ -447,8 +444,7 @@ export class Run {
 
   countsAsCorner(p) {
     if (!p.corner || p.turnFrom === 0) return p.corner;
-    const turned = this.flipValid && Math.abs(this.flipZ - p.z) <= p.r * 0.72;
-    return same(turned ? -this.lat : this.lat, p.turnFrom);
+    return same(this.turnedAt(p) ? -this.lat : this.lat, p.turnFrom);
   }
 
   // -------------------------------------------------------------- laying the track
