@@ -593,8 +593,8 @@ const farRanges = () => ranges(2048, 420, [
 ], 0.62);
 
 const nearRanges = () => ranges(2048, 480, [
-  { seed: 21, crest: 0.24, up: 0.15, rough: 1.25, value: 0.84, lit: 0.16, trees: 420 },
-  { seed: 34, crest: 0.42, up: 0.13, rough: 1.4, value: 0.55, lit: 0.12, trees: 520 },
+  { seed: 21, crest: 0.24, up: 0.15, rough: 1.25, value: 0.92, lit: 0.08, trees: 420 },
+  { seed: 34, crest: 0.42, up: 0.13, rough: 1.4, value: 0.74, lit: 0.10, trees: 520 },
 ], 1);
 
 /** A low, uneven band of mist. It is soft, so it is small and the game stretches it. */
