@@ -1,7 +1,9 @@
 // Pictures and letters are laid out in textures once, while the game loads.
 // Drawing later only places rectangles.
 
-const PROPS = ['spark', 'glow', 'gem', 'bomb_rock', 'bomb_glow', 'stone_rim', 'tether_face', 'lantern_off', 'lantern_on', 'shadow', 'ring', 'mote', 'kanji', 'moon', 'vignette'];
+import { SETS } from './pictures.js';
+
+const PROPS = ['spark', 'glow', 'gem', 'bomb_rock', 'bomb_glow', 'stone_rim', 'tether_face', 'lantern_off', 'lantern_on', 'shadow', 'ring', 'mote', 'moon', 'vignette'];
 const ACTS = ['night', 'tide', 'storm', 'ember'];
 /** The order of the textures. It matches TEX in frame.js, after the props and the letters. */
 const PICTURES = [...ACTS.map(a => `tile_${a}`), ...ACTS.map(a => `arch_${a}`), 'ridge_far', 'ridge_near', 'mist'];
@@ -32,27 +34,22 @@ class Shelf {
   }
 }
 
-async function picture(name) {
-  const res = await fetch(new URL(`../assets/sprites/${name}.png`, import.meta.url));
-  if (!res.ok) throw new Error(`Could not load ${name}.png`);
-  return createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+/** Draws every picture, each set in a worker of its own. */
+async function drawPictures() {
+  const sets = await Promise.all(SETS.map((_, set) => new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./pictures-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }) => { worker.terminate(); resolve(data); };
+    worker.onerror = () => reject(new Error('Could not draw the pictures.'));
+    worker.postMessage(set);
+  })));
+  return Object.assign({}, ...sets);
 }
 
-/** A square canvas, `size` pixels a side. */
-function canvas2d(size) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const g = canvas.getContext('2d');
-  g.fillStyle = '#fff';
-  return { canvas, g };
-}
-
-function drawProps(images) {
-  const white = canvas2d(4); // for flat panels
-  white.g.fillRect(0, 0, 4, 4);
+function packProps(pictures) {
+  const white = { w: 4, h: 4, data: new Uint8ClampedArray(64).fill(255) }; // for flat panels
   const shelf = new Shelf(), uv = {}, parts = [];
-  for (const [name, source] of [...PROPS.map((name, i) => [name, images[i]]), ['white', white.canvas]]) {
-    const at = shelf.place(source.width, source.height);
+  for (const [name, source] of [...PROPS.map(name => [name, pictures[name]]), ['white', white]]) {
+    const at = shelf.place(source.w, source.h);
     uv[name] = at.uv;
     parts.push({ source, x: at.x, y: at.y });
   }
@@ -60,7 +57,10 @@ function drawProps(images) {
 }
 
 function drawLetters() {
-  const { canvas, g } = canvas2d(ATLAS);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = ATLAS;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff';
   const shelf = new Shelf();
   const glyphs = {};
   for (const size of SIZES) {
@@ -96,18 +96,21 @@ export class Type {
   }
 }
 
+/** A texture's parts are pictures, which hold their own pixels, or a canvas. */
 export async function loadArt() {
-  const [images] = await Promise.all([
-    Promise.all([...PROPS, ...PICTURES].map(picture)),
+  const [pictures] = await Promise.all([
+    drawPictures(),
     document.fonts.load('500 48px Inter'),
     document.fonts.load('700 48px Inter'),
   ]);
-  const props = drawProps(images);
-  const letters = drawLetters();
-  const pictures = images.slice(PROPS.length).map(source => ({ w: source.width, h: source.height, parts: [{ source, x: 0, y: 0 }] }));
+  const props = packProps(pictures), letters = drawLetters();
   return {
     uv: props.uv,
     type: new Type(letters.glyphs),
-    textures: [props.texture, letters.texture, ...pictures],
+    textures: [
+      props.texture,
+      letters.texture,
+      ...PICTURES.map(name => pictures[name]).map(source => ({ w: source.w, h: source.h, parts: [{ source, x: 0, y: 0 }] })),
+    ],
   };
 }

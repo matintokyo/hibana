@@ -227,7 +227,9 @@ class WebGpu {
     const { TEXTURE_BINDING, COPY_DST, RENDER_ATTACHMENT } = GPUTextureUsage;
     const texture = this.device.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', usage: TEXTURE_BINDING | COPY_DST | RENDER_ATTACHMENT });
     for (const { source, x, y } of parts) {
-      this.device.queue.copyExternalImageToTexture({ source }, { texture, origin: [x, y], premultipliedAlpha: false }, [source.width, source.height]);
+      const { queue } = this.device, to = { texture, origin: [x, y] };
+      if (source.data) queue.writeTexture(to, source.data, { bytesPerRow: source.w * 4 }, [source.w, source.h]);
+      else queue.copyExternalImageToTexture({ source }, { ...to, premultipliedAlpha: false }, [source.width, source.height]);
     }
     return texture;
   }

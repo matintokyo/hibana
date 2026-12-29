@@ -107,20 +107,15 @@ npm test
 | `src/marks.js` | Builds the Tether marks and the Perfect zone. |
 | `src/frame.js` | What one frame draws, in the arrays that go to the GPU. |
 | `src/webgpu.js`, `webgl.js` | The two renderers. Both draw the same frame, so a change to a shader goes in both. |
-| `src/art.js` | Loads the sprites and sets the type into a texture. |
+| `src/pictures.js` | Draws every picture, pixel by pixel, while the game loads. `pictures-worker.js` runs it off the page, in four parts at once. |
+| `src/art.js` | Lays the pictures and the type out in textures. |
 | `src/audio.js` | Drums, bass, and effects, made with Web Audio. |
 
 ## Art
 
-Sprites are generated, not drawn by hand:
+The game downloads no pictures. `src/pictures.js` computes each one from formulas while the game loads: the stones, gates, lanterns, gems, moon and hills. They come out the same on every device. The only picture files are the page icons, `favicon.png` and `apple-touch-icon.png`, because browsers and iOS load those themselves.
 
-```bash
-python3 tools/generate_art.py
-```
-
-That needs [Pillow](https://python-pillow.org/). It writes the PNGs in `assets/sprites/`, which the game loads, and the page icons at the repository root. It also writes preview pictures to `tools/preview/`, which is not kept in the repository.
-
-The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`. The game loads `inter-500.woff2` and `inter-700.woff2`, which hold only the characters it uses. They are cut from the full fonts next to them, which the art script also uses, with [fonttools](https://github.com/fonttools/fonttools):
+The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`. The game loads `inter-500.woff2` and `inter-700.woff2`, which hold only the characters it uses. They are cut from the full fonts next to them with [fonttools](https://github.com/fonttools/fonttools):
 
 ```bash
 pyftsubset assets/fonts/Inter-Bold.ttf --unicodes="U+20-7E,U+D7,U+B7,U+2013,U+2014,U+2026" --layout-features="" --flavor=woff2 --output-file=assets/fonts/inter-700.woff2

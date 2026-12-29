@@ -430,8 +430,7 @@ export class Painter {
   title() {
     const { s, w, h } = this, y = h * 0.09;
     this.label('HIBANA', 48, w * 0.5, y, CREAM);
-    this.prop(this.frame.hud.solid, 'kanji', w * 0.5, y + 100, 132, 68, WHITE);
-    this.label('Tap to veer', 20, w * 0.5, y + 150, fade(CREAM, 0.775 + 0.225 * sin(s.time * 2.4)));
+    this.label('Tap to veer', 20, w * 0.5, y + 72, fade(CREAM, 0.775 + 0.225 * sin(s.time * 2.4)));
     const bw = min(280, w - 64), x = (w - bw) * 0.5, by = h - s.view.bottom - 184;
     if (s.best > 0) this.label(`BEST  ${s.best}`, 16, w * 0.5, by - 36, GOLD);
     this.button('start', 'Start', x, by, bw, 52, true);
