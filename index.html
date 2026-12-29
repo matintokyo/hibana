@@ -23,7 +23,7 @@
             -webkit-user-select: none;
             font-family: sans-serif;
         }
-        #glcanvas {
+        #stage {
             position: fixed;
             inset: 0;
             width: 100%;
@@ -44,6 +44,7 @@
             opacity: 0.7;
             pointer-events: none;
         }
+        #msg.error { letter-spacing: 0; padding: 24px; }
         #safe {
             position: fixed;
             left: 0;
@@ -53,10 +54,10 @@
             visibility: hidden;
             padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
         }
-        @font-face { font-family: Inter; font-weight: 500; src: url("assets/fonts/Inter-Medium.ttf"); }
-        @font-face { font-family: Inter; font-weight: 700; src: url("assets/fonts/Inter-Bold.ttf"); }
-        /* The name asked for when a run makes the top ten. The game shows it,
-           and reads the name once Save is pressed. */
+        @font-face { font-family: Inter; font-weight: 500; src: url("assets/fonts/inter-500.woff2"); }
+        @font-face { font-family: Inter; font-weight: 700; src: url("assets/fonts/inter-700.woff2"); }
+        /* The name asked for when a run makes the top ten. src/main.js
+           shows it, and reads the name once Save is pressed. */
         #namebox {
             position: fixed;
             inset: 0;
@@ -104,7 +105,7 @@
 <body>
     <div id="safe"></div>
     <div id="msg">HIBANA</div>
-    <canvas id="glcanvas" tabindex="0"></canvas>
+    <canvas id="stage"></canvas>
     <div id="namebox" hidden>
         <form id="nameform">
             <h2>Top ten!</h2>
@@ -113,24 +114,6 @@
             <button type="submit">Save</button>
         </form>
     </div>
-    <script>
-        // Save marks the box done and hides it; the game picks the name up.
-        document.getElementById("nameform").addEventListener("submit", (event) => {
-            event.preventDefault();
-            const box = document.getElementById("namebox");
-            box.dataset.done = "1";
-            box.hidden = true;
-            document.getElementById("name").blur();
-        });
-    </script>
-    <script type="module">
-        import init from "./hibana.js";
-        init().catch((err) => {
-            const msg = document.getElementById("msg");
-            msg.textContent = String(err && err.message ? err.message : err);
-            msg.style.letterSpacing = "0";
-            msg.style.padding = "24px";
-        });
-    </script>
+    <script type="module" src="src/main.js"></script>
 </body>
 </html>
