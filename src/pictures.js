@@ -135,7 +135,7 @@ function random(seed) {
 }
 
 /** Layers of ever finer noise over a unit square, `cells` across at first. */
-function layeredNoise(cells, seed, octaves, ridged = false) {
+function layeredNoise(cells, seed, octaves) {
   const layers = [];
   let total = 0;
   for (let o = 0, amp = 1; o < octaves; o++, amp *= 0.55) {
@@ -151,9 +151,7 @@ function layeredNoise(cells, seed, octaves, ridged = false) {
       const tx = ease(fx - ix), ty = ease(fy - iy), i = iy * side + ix;
       const top = grid[i] + (grid[i + 1] - grid[i]) * tx;
       const bottom = grid[i + side] + (grid[i + side + 1] - grid[i + side]) * tx;
-      let v = top + (bottom - top) * ty;
-      if (ridged) v = (1 - abs(v * 2 - 1)) ** 2;
-      sum += v * amp;
+      sum += (top + (bottom - top) * ty) * amp;
     }
     return sum / total;
   };
@@ -610,82 +608,33 @@ function mist() {
 }
 
 /**
- * A full moon of rock: dark seas, mountain ranges, craters with bright rims, and
- * rays from a young crater, lit from the upper left. The far side fades into the sky.
+ * A distant moon: a smooth, pale globe with soft clouded bands, lit from the
+ * upper left. Its night side fades into the sky behind a thin line of air.
  */
 function moon() {
-  const n = 640, half = n / 2, next = random(29), between = (a, b) => lerp(a, b, next());
-  const height = new Float32Array(n * n), albedo = new Float32Array(n * n);
-  const inside = new Uint8Array(n * n);
-
-  // Dark seas in the low places, and mountain ranges in the high ones.
-  const patches = 160, land = layeredNoise(3, 11, 5);
-  const where = (from, to) => {
-    const map = blur(Float32Array.from({ length: patches ** 2 }, (_, i) => ramp(from, to, land((i % patches) / patches, floor(i / patches) / patches))), patches, patches, 1.6);
-    return (x, y) => {
-      const px = clamp(x * patches - 0.5, 0, patches - 1.001), py = clamp(y * patches - 0.5, 0, patches - 1.001);
-      const ix = px | 0, iy = py | 0, i = iy * patches + ix;
-      return lerp(lerp(map[i], map[i + 1], px - ix), lerp(map[i + patches], map[i + patches + 1], px - ix), py - iy);
-    };
-  };
-  const maria = where(0.49, 0.43), highlands = where(0.51, 0.62);
-  const mottle = layeredNoise(24, 3, 4), ridges = layeredNoise(10, 51, 5, true), bendX = layeredNoise(4, 41, 3), bendY = layeredNoise(4, 43, 3);
-  for (let y = 0, i = 0; y < n; y++) {
-    for (let x = 0; x < n; x++, i++) {
-      if (hypot(x + 0.5 - half, y + 0.5 - half) > half) continue;
-      inside[i] = 1;
-      const fx = x / n, fy = y / n, range = highlands(fx, fy) * 0.38;
-      // The seas are dark and smooth.
-      albedo[i] = (0.78 + 0.12 * mottle(fx, fy)) * (1 - 0.26 * maria(fx, fy));
-      if (range < 0.004) continue;
-      height[i] = range * (0.35 + ridges(fx + 0.06 * (bendX(fx, fy) - 0.5), fy + 0.06 * (bendY(fx, fy) - 0.5))) * 1.6;
-      albedo[i] *= 1 - 0.10 * range;
-    }
-  }
-
-  // Craters: a bowl with a raised, bright rim.
-  for (let k = 0; k < 300; k++) {
-    const cx = between(-1, 1), cy = between(-1, 1), size = min(0.012 / between(0.08, 1) ** 0.9, 0.09);
-    if (hypot(cx, cy) > 1) continue;
-    const px = (cx + 1) * half, py = (cy + 1) * half, r = size * half, reach = r * 1.6;
-    for (let y = max(0, floor(py - reach)); y < min(n, py + reach); y++) {
-      for (let x = max(0, floor(px - reach)); x < min(n, px + reach); x++) {
-        const d = hypot(x + 0.5 - px, y + 0.5 - py) / r, bowl = max(0, 1 - d * d), rim = bell(d - 1, 0.16), i = y * n + x;
-        height[i] += size * 7 * (0.45 * rim - bowl);
-        albedo[i] = albedo[i] * (1 - 0.08 * bowl) + 0.08 * rim;
-      }
-    }
-  }
-
-  const rays = Array.from({ length: 24 }, () => ({ angle: between(-PI, PI), width: between(0.015, 0.045), length: between(0.4, 1.1) }));
-  const slope = n * 0.02 * 0.5;
-  return halve(shade(n, n, (x, y, out) => {
-    const i = y * n + x;
-    if (!inside[i]) return;
-    const u = (x + 0.5 - half) / (half - 2.5), v = (y + 0.5 - half) / (half - 2.5), r = hypot(u, v);
-    // A young crater with bright rays, low on the face.
-    const du = u - 0.18, dv = v - 0.56, far = hypot(du, dv);
-    let bright = 0;
-    if (far < 1.1) {
-      const angle = Math.atan2(dv, du);
-      for (const ray of rays) {
-        const off = abs(angle - ray.angle), turn = min(off, 2 * PI - off);
-        if (turn < ray.width * 3 && far < ray.length) bright += bell(turn, ray.width) * (1 - far / ray.length);
-      }
-    }
-    const face = albedo[i] + (far > 0.03 ? 0.08 * min(1, bright) : 0) + 0.18 * bell(far, 0.022);
-    const lit = relief((height[i + 1] - height[i - 1]) * slope, (height[i + n] - height[i - n]) * slope, 0.25, 1.6);
-    const phase = smooth(0, 1, (u * -0.6 + v * -0.8 + 0.80) / 1.10);
-    const limb = sqrt(max(0, 1 - r * r));
-    const value = face * (0.84 + 0.16 * limb ** 0.6) * (0.55 + 0.45 * lit) * 1.22 * (0.35 + 0.65 * phase);
-    // Shadows lean blue, not black.
-    const dark = max(0, 1 - lit);
-    out[0] = value * lerp(0.96, 0.70, dark);
-    out[1] = value * lerp(0.97, 0.78, dark);
-    out[2] = value * lerp(1, 0.94, dark);
-    out[3] = smooth(0, 0.07, 1 - r) * (0.10 + 0.90 * phase);
-  }));
+  const side = 320, edge = side / 2 - 1.5;
+  const clouds = layeredNoise(3, 11, 3), drift = layeredNoise(2, 43, 2);
+  return shade(side, side, (x, y, out) => {
+    const u = (x + 0.5 - side / 2) / edge, v = (y + 0.5 - side / 2) / edge, r = hypot(u, v);
+    if (r > 1.01) return;
+    const z = sqrt(max(0, 1 - r * r)), facing = u * -0.62 + v * -0.60 + z * 0.50;
+    const day = smooth(-0.25, 0.95, facing);
+    // The bands run around the globe, a little tilted, and bend where the clouds drift.
+    const along = u * 0.94 + v * 0.34, across = v * 0.94 - u * 0.34;
+    const px = 0.5 + along * 0.30 / (0.55 + 0.45 * z), py = 0.5 + across * 0.42;
+    const bend = drift(px, py) - 0.5;
+    const band = 0.5 + 0.5 * sin(across * 7.5 + bend * 5), cloud = clouds(px, clamp(py * 1.6 - 0.3 + bend * 0.2));
+    const face = 0.87 + 0.06 * band + 0.14 * (cloud - 0.5);
+    const air = (1 - z) ** 3 * day;
+    const light = face * (0.66 + 0.34 * day) + 0.16 * air;
+    // The shaded side leans blue.
+    out[0] = light * lerp(0.80, 1, day);
+    out[1] = light * lerp(0.88, 0.99, day);
+    out[2] = light * lerp(1, 0.97, day) + 0.05 * air;
+    out[3] = (1 - smooth(0.985, 1.005, r)) * (0.06 + 0.94 * smooth(-0.30, 0.85, facing));
+  });
 }
+
 // -------------------------------------------------------------- all of them
 
 /** A lacquered thing in every palette, by name. */
