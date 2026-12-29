@@ -3,7 +3,7 @@
 
     python3 tools/generate_art.py
 
-Writes the sprites the Rust build embeds (assets/sprites) and the page
+Writes the sprites the game loads (assets/sprites) and the page
 icons (repository root). The stone and arch are baked once per act palette.
 """
 

@@ -1,8 +1,5 @@
-/target/
-/dist/
 tools/preview/
 __pycache__/
 *.pyc
 *.tmp
 .DS_Store
-hibana.save

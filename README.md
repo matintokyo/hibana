@@ -4,11 +4,11 @@ A one-tap arcade game. A spark races along a chain of stones over a night sea. T
 
 The run gets faster, the stones get tighter, and a clean line is worth more than a sloppy one.
 
-The game is written in Rust and runs in the browser. On iPhone, Safari draws it with WebGPU, which is Metal on that phone. Other browsers use WebGPU where they have it and WebGL2 where they do not.
+The game is plain JavaScript with no engine, no libraries and no build step. On iPhone, Safari draws it with WebGPU, which is Metal on that phone. Other browsers use WebGPU where they have it and WebGL2 where they do not.
 
 ## Play
 
-The built game is at the repository root: `index.html`, `hibana.js`, and `hibana_bg.wasm`. GitHub Pages serves it from there. Locally it needs a server; opening `index.html` directly will not run.
+The game is `index.html`, `src/` and `assets/`. GitHub Pages serves them as they are; there is nothing to build. Locally it needs a server; opening `index.html` directly will not run.
 
 From the repository root:
 
@@ -81,53 +81,34 @@ The title screen's How to play shows six short cards, then three practice runs a
 
 ## Saves
 
-Each run's score, best combo and gate are kept in the browser's local storage under `hibana`. High Scores has a tab for each, listing the top ten runs by that value with the player's name. A run that makes any top ten asks for a name, filled in with the last one entered. The save is versioned, and while the game is in development a save from another version is simply discarded. The native build keeps them in a `hibana.save` file in the folder it runs from.
+Each run's score, best combo and gate are kept in the browser's local storage under `hibana`. High Scores has a tab for each, listing the top ten runs by that value with the player's name. A run that makes any top ten asks for a name, filled in with the last one entered. The save is versioned, and while the game is in development a save from another version is simply discarded.
 
-## Build
+## Speed
 
-The page is built from the Rust code in `src/`. Run these from the repository root:
+Everything moves by the time that has really passed since the last frame, so the game runs at the same speed on a 60 Hz and a 120 Hz screen, and when a phone drops frames. A gap longer than 0.1 s, as after a stall, is cut short. A press counts at the moment it came, not at the start of the next frame.
 
-```bash
-cargo build --release --target wasm32-unknown-unknown
-```
+## Test
 
-```bash
-wasm-bindgen --out-dir . --target web --no-typescript target/wasm32-unknown-unknown/release/hibana.wasm
-```
-
-That needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` command at the version in `Cargo.lock`, which is 0.2.130:
+Run the tests with [Node](https://nodejs.org/) 22 or later:
 
 ```bash
-rustup target add wasm32-unknown-unknown
-```
-
-```bash
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
-```
-
-There is also a desktop build, which has no sound. Add `--bot` to let the bot play:
-
-```bash
-cargo run --release --bin hibana-native
-```
-
-Run the tests:
-
-```bash
-cargo test
+npm test
 ```
 
 ## Code
 
 | File | What it does |
 | --- | --- |
-| `src/sim.rs` | The rules: the track, its bends, forks and hazards, scoring, and the bot. It draws nothing. |
-| `src/session.rs` | Screens, camera, effects, the HUD, How to play, and saves. |
-| `src/app.rs` | The window, input, and the frame clock. |
-| `src/audio.rs` | Drums, bass, and effects, made with Web Audio in the browser. |
-| `src/gpu.rs`, `draw.rs`, `*.wgsl` | Drawing: the sky, the sprites, and the Tether marks. |
-| `src/atlas.rs` | Packs the sprites and the type into textures while loading. |
-| `src/marks.rs` | Builds the Tether marks. |
+| `src/main.js` | Starts the game, takes input, and runs the frame clock. |
+| `src/sim.js` | The rules: the track, its bends, forks and hazards, scoring, and the bot. It draws nothing. |
+| `src/session.js` | Screens, camera, effects, How to play, and results. |
+| `src/lessons.js`, `colors.js`, `save.js` | The How to play cards, the colors, and what is kept between visits. |
+| `src/painter.js` | Turns the session into rectangles for each frame: the scene, the HUD, and the menus. |
+| `src/marks.js` | Builds the Tether marks and the Perfect zone. |
+| `src/frame.js` | What one frame draws, in the arrays that go to the GPU. |
+| `src/webgpu.js`, `webgl.js` | The two renderers. Both draw the same frame, so a change to a shader goes in both. |
+| `src/art.js` | Loads the sprites and sets the type into a texture. |
+| `src/audio.js` | Drums, bass, and effects, made with Web Audio. |
 
 ## Art
 
@@ -137,6 +118,10 @@ Sprites are generated, not drawn by hand:
 python3 tools/generate_art.py
 ```
 
-That needs [Pillow](https://python-pillow.org/). It writes the PNGs in `assets/sprites/`, which the game builds in, and the page icons at the repository root. It also writes preview pictures to `tools/preview/`, which is not kept in the repository.
+That needs [Pillow](https://python-pillow.org/). It writes the PNGs in `assets/sprites/`, which the game loads, and the page icons at the repository root. It also writes preview pictures to `tools/preview/`, which is not kept in the repository.
 
-The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`.
+The type is [Inter](https://rsms.me/inter/), licensed under the SIL Open Font License. The license is in `assets/fonts/OFL.txt`. The game loads `inter-500.woff2` and `inter-700.woff2`, which hold only the characters it uses. They are cut from the full fonts next to them, which the art script also uses, with [fonttools](https://github.com/fonttools/fonttools):
+
+```bash
+pyftsubset assets/fonts/Inter-Bold.ttf --unicodes="U+20-7E,U+D7,U+B7,U+2013,U+2014,U+2026" --layout-features="" --flavor=woff2 --output-file=assets/fonts/inter-700.woff2
+```
